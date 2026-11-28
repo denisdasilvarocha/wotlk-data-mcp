@@ -1,7 +1,23 @@
 import type { CatalogLink, CatalogRecord, CatalogWriter, Source } from './catalog-types.ts'
 import type { DatabaseSync } from 'node:sqlite'
 
+export const catalogApplicationId = 0x574f544c
+const catalogVersion = 1
+
+export function verifyCatalog(db: DatabaseSync): void {
+  if (
+    db.prepare('PRAGMA application_id').get()?.application_id !== catalogApplicationId ||
+    db.prepare('PRAGMA user_version').get()?.user_version !== catalogVersion
+  ) {
+    throw new Error(
+      'Incompatible catalog. Select the bundled starter or rebuild with wotlk-data-mcp import.'
+    )
+  }
+}
+
 const schema = `
+  PRAGMA application_id = ${catalogApplicationId};
+  PRAGMA user_version = ${catalogVersion};
   CREATE TABLE IF NOT EXISTS sources (
     id TEXT PRIMARY KEY,
     revision TEXT NOT NULL,
