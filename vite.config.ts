@@ -7,6 +7,7 @@ export default defineConfig({
   pack: {
     entry: ['src/index.ts'],
     format: 'esm',
+    onSuccess: 'node scripts/build-starter.ts',
     outExtensions: () => ({ js: '.mjs' }),
     dts: false,
     exports: false

@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 
 const packageName = 'wotlk-data-mcp'
@@ -30,6 +31,19 @@ try {
 
   const installed = join(cwd, 'node_modules', packageName)
   const metadata = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
+  const starter = new DatabaseSync(join(installed, 'dist', 'starter.sqlite'), { readOnly: true })
+  try {
+    const uncleared = starter
+      .prepare(`
+      SELECT COUNT(*) AS count FROM records r
+      LEFT JOIN sources s ON s.id = r.source
+      WHERE s.id IS NULL OR s.redistribution NOT LIKE 'cleared:%'
+    `)
+      .get()
+    assert.equal(uncleared.count, 0, 'The starter must contain only cleared records')
+  } finally {
+    starter.close()
+  }
   const bin = windows
     ? join(installed, metadata.bin[packageName])
     : join(cwd, 'node_modules', '.bin', packageName)

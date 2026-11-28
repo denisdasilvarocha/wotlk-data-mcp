@@ -54,3 +54,15 @@ test('an unrelated output survives a mistaken import', async () => {
     rmSync(temp, { recursive: true, force: true })
   }
 })
+
+test('a local import cannot write inside the distributable package', async () => {
+  const prefix = fileURLToPath(new URL('../.wotlk-test-', import.meta.url))
+  const directory = mkdtempSync(prefix)
+  try {
+    await expect(importSnapshot(join(directory, 'catalog.sqlite'), { offsets })).rejects.toThrow(
+      'outside the package directory'
+    )
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
