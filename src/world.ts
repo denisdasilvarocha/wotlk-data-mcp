@@ -34,12 +34,26 @@ const escapes: Readonly<Record<string, string>> = {
 
 const operationalTables = new Set([
   'command',
+  'disables',
   'game_tele',
+  'spell_custom_attr',
   'trinity_string',
   'updates',
   'updates_include',
   'version',
   'warden_checks'
+])
+
+const scriptTables = new Set([
+  'areatrigger_scripts',
+  'battlefield_template',
+  'event_scripts',
+  'outdoorpvp_template',
+  'script_spline_chain_meta',
+  'script_spline_chain_waypoints',
+  'smart_scripts',
+  'spell_script_names',
+  'waypoint_scripts'
 ])
 
 function decodeString(value: string): string {
@@ -199,7 +213,10 @@ function skipReason(table: Table): string {
     return 'Non-English localization table'
   }
   if (operationalTables.has(table.name)) {
-    return 'TrinityCore operational data'
+    return 'TrinityCore administration or emulator configuration'
+  }
+  if (scriptTables.has(table.name)) {
+    return 'TrinityCore script behavior or script attachment'
   }
   return 'Gameplay mapping unavailable'
 }

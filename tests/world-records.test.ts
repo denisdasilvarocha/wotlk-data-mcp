@@ -352,3 +352,133 @@ test('keeps loot restrictions and signed event spawn rules attached to their end
     }
   )
 })
+
+test('uses the NPC addon path ID to find ordered stock waypoints', () => {
+  withWorldRows(
+    [
+      ['creature', { guid: 17, id: 10799, map: 229 }],
+      ['creature_addon', { guid: 17, path_id: 1360 }],
+      [
+        'waypoint_data',
+        {
+          id: 1360,
+          point: 1,
+          position_x: 81.104,
+          position_y: -479.903,
+          position_z: 30.8624,
+          orientation: null,
+          delay: 0,
+          move_type: 0
+        }
+      ],
+      [
+        'waypoint_data',
+        {
+          id: 1360,
+          point: 2,
+          position_x: 73.2636,
+          position_y: -487.857,
+          position_z: 27.8915,
+          orientation: null,
+          delay: 0,
+          move_type: 0
+        }
+      ]
+    ],
+    (db) => {
+      expect(
+        relationships(db, { type: 'npc-spawn', id: '17', relation: 'appearance' }).links
+      ).toMatchObject([{ toType: 'npc-spawn-settings', toId: '17', targetAvailable: true }])
+      expect(
+        relationships(db, { type: 'npc-spawn-settings', id: '17', relation: 'waypoint-path' }).links
+      ).toMatchObject([{ toType: 'waypoint-path', toId: '1360', targetAvailable: true }])
+      expect(
+        relationships(db, { type: 'waypoint-path', id: '1360', relation: 'waypoint' }).links
+      ).toMatchObject([
+        {
+          toId: '1360:1',
+          record: { summary: { point: 1, x: 81.104, y: -479.903, z: 30.8624, orientation: null } }
+        },
+        {
+          toId: '1360:2',
+          record: { summary: { point: 2, x: 73.2636, y: -487.857, z: 27.8915, orientation: null } }
+        }
+      ])
+    }
+  )
+})
+
+test('keeps zone weather, creature resistances and object placement settings queryable', () => {
+  withWorldRows(
+    [
+      ['game_weather', { zone: 1, spring_snow_chance: 25, summer_snow_chance: 15 }],
+      ['gameobject_addon', { guid: 1, parent_rotation2: 0.968148, parent_rotation3: -0.25038 }],
+      [
+        'creature_template_resistance',
+        { CreatureID: 40, School: 2, Resistance: 21, VerifiedBuild: 12340 }
+      ]
+    ],
+    (db) => {
+      expect(relationships(db, { type: 'area', id: '1', relation: 'weather' }).links).toMatchObject(
+        [{ toType: 'zone-weather', toId: '1', targetAvailable: true }]
+      )
+      expect(detail(db, { type: 'zone-weather', id: '1' }).record?.detail).toMatchObject({
+        spring_snow_chance: 25,
+        summer_snow_chance: 15
+      })
+      expect(
+        relationships(db, { type: 'game-object-spawn', id: '1', relation: 'placement-settings' })
+          .links
+      ).toMatchObject([
+        { toType: 'game-object-placement-settings', toId: '1', targetAvailable: true }
+      ])
+      expect(
+        detail(db, { type: 'game-object-placement-settings', id: '1' }).record?.detail
+      ).toMatchObject({
+        parent_rotation2: 0.968148,
+        parent_rotation3: -0.25038
+      })
+      expect(
+        relationships(db, { type: 'npc', id: '40', relation: 'resistance' }).links
+      ).toMatchObject([{ toType: 'npc-resistance', toId: '40:2', targetAvailable: true }])
+      expect(detail(db, { type: 'npc-resistance', id: '40:2' }).record?.detail).toMatchObject({
+        School: 2,
+        Resistance: 21,
+        VerifiedBuild: 12340
+      })
+    }
+  )
+})
+
+test('retains the source factions of item conversions and the race mask on level reward mail', () => {
+  withWorldRows(
+    [
+      ['player_factionchange_items', { alliance_id: 1201, horde_id: 2376, race_A: 0, race_H: 0 }],
+      ['mail_level_reward', { level: 20, raceMask: 1, mailTemplateId: 224, senderEntry: 4732 }],
+      ['spell_proc', { SpellId: -66799, SpellFamilyName: 15 }]
+    ],
+    (db) => {
+      expect(
+        relationships(db, {
+          type: 'item',
+          id: '2376',
+          relation: 'faction-equivalent',
+          direction: 'incoming'
+        }).links
+      ).toMatchObject([{ fromId: '1201', detail: { alliance: 1201, horde: 2376 } }])
+      expect(
+        relationships(db, { type: 'race', id: '1', relation: 'level-mail-reward' }).links
+      ).toMatchObject([{ toType: 'level-mail-reward', toId: '20:1', detail: { level: 20 } }])
+      expect(
+        relationships(db, { type: 'race', id: '2', relation: 'level-mail-reward' }).links
+      ).toEqual([])
+      expect(
+        relationships(db, { type: 'level-mail-reward', id: '20:1', relation: 'mail-template' })
+          .links
+      ).toMatchObject([{ toType: 'mail-template', toId: '224' }])
+      expect(
+        relationships(db, { type: 'spell', id: '66799', relation: 'proc-rule' }).links
+      ).toMatchObject([{ toType: 'spell-proc-rule', toId: '-66799', detail: { allRanks: true } }])
+    }
+  )
+})

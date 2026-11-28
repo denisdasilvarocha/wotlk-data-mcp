@@ -159,6 +159,23 @@ function questGiver(type: string, relation: string): TableDefinition {
   })
 }
 
+function factionChange(type: string): TableDefinition {
+  return links(
+    `Alliance and Horde ${type} equivalents for faction changes`,
+    ['alliance_id', 'horde_id'],
+    ({ row, link }) => {
+      link(type, row.alliance_id, 'faction-equivalent', type, row.horde_id, {
+        alliance: row.alliance_id,
+        horde: row.horde_id,
+        allianceSourceRace: row.race_A,
+        hordeSourceRace: row.race_H,
+        allianceComment: row.commentA,
+        hordeComment: row.commentH
+      })
+    }
+  )
+}
+
 function eventSpawn(type: string): TableDefinition {
   return links(`Event-controlled ${type} placements`, ['guid', 'eventEntry'], ({ row, link }) => {
     const event = numeric(row.eventEntry)
@@ -532,6 +549,7 @@ const tableDefinitions: Readonly<Record<string, TableDefinition>> = {
         ['faction', 'faction-template', 'faction-template'],
         ['family', 'creature-family', 'family'],
         ['VehicleId', 'vehicle', 'vehicle'],
+        ['movementId', 'npc-movement-speed', 'movement-speed'],
         ['gossip_menu_id', 'gossip-menu', 'gossip'],
         ['KillCredit1', 'npc', 'kill-credit'],
         ['KillCredit2', 'npc', 'kill-credit']
@@ -577,6 +595,7 @@ const tableDefinitions: Readonly<Record<string, TableDefinition>> = {
           displayId: row.displayId
         }
       },
+      refs: [['displayId', 'game-object-display-info', 'display']],
       write: writeGameObject
     }
   ),
@@ -1375,14 +1394,20 @@ const tableDefinitions: Readonly<Record<string, TableDefinition>> = {
     'Creature template mounts, emotes and appearance settings',
     ['entry'],
     ['npc', 'entry', 'appearance'],
-    [['MountCreatureID', 'npc', 'mount-creature']]
+    [
+      ['MountCreatureID', 'npc', 'mount-creature'],
+      ['path_id', 'waypoint-path', 'waypoint-path']
+    ]
   ),
   creature_addon: stagedRow(
     'npc-spawn-settings',
     'Creature placement mounts, emotes and appearance settings',
     ['guid'],
     ['npc-spawn', 'guid', 'appearance'],
-    [['MountCreatureID', 'npc', 'mount-creature']]
+    [
+      ['MountCreatureID', 'npc', 'mount-creature'],
+      ['path_id', 'waypoint-path', 'waypoint-path']
+    ]
   ),
   gameobject_template_addon: stagedRow(
     'game-object-template-settings',
@@ -1491,6 +1516,199 @@ const tableDefinitions: Readonly<Record<string, TableDefinition>> = {
         description: row.description
       })
     }
+  ),
+  waypoint_data: {
+    ...entity('waypoint', 'NPC path coordinates, movement type and delay', ['id', 'point'], {
+      summary(row) {
+        return {
+          point: row.point,
+          x: row.position_x,
+          y: row.position_y,
+          z: row.position_z,
+          orientation: row.orientation,
+          delayMs: row.delay,
+          moveType: row.move_type
+        }
+      }
+    }),
+    types: ['waypoint', 'waypoint-path'],
+    write({ id, row, group, link }) {
+      const path = String(row.id)
+      group('waypoint-path', path, `Waypoint path ${path}`, `waypoint_data[id=${path}]`)
+      link('waypoint-path', path, 'waypoint', 'waypoint', id)
+    }
+  },
+  gameobject_addon: stagedRow(
+    'game-object-placement-settings',
+    'Parent rotation and invisibility settings for a game object placement',
+    ['guid'],
+    ['game-object-spawn', 'guid', 'placement-settings']
+  ),
+  game_weather: stagedRow(
+    'zone-weather',
+    'Seasonal rain, snow and storm probabilities by zone',
+    ['zone'],
+    ['area', 'zone', 'weather']
+  ),
+  creature_template_resistance: stagedRow(
+    'npc-resistance',
+    'Creature template resistance values by spell school',
+    ['CreatureID', 'School'],
+    ['npc', 'CreatureID', 'resistance']
+  ),
+  creature_template_movement: stagedRow(
+    'npc-movement',
+    'Movement and interaction rules for a creature template',
+    ['CreatureId'],
+    ['npc', 'CreatureId', 'movement']
+  ),
+  creature_movement_override: stagedRow(
+    'npc-spawn-movement',
+    'Per-placement override of NPC movement and interaction rules',
+    ['SpawnId'],
+    ['npc-spawn', 'SpawnId', 'movement']
+  ),
+  creature_movement_info: entity('npc-movement-speed', 'Creature walk and run speed overrides', [
+    'MovementID'
+  ]),
+  creature_model_info: entity(
+    'npc-model-settings',
+    'Creature model bounding radius, combat reach and gender variant',
+    ['DisplayID'],
+    {
+      refs: [
+        ['DisplayID', 'creature-display-info', 'display'],
+        ['DisplayID_Other_Gender', 'creature-display-info', 'other-gender-display']
+      ]
+    }
+  ),
+  creature_classlevelstats: entity(
+    'npc-level-stats',
+    'Base creature stats by creature class, level and expansion',
+    ['level', 'class']
+  ),
+  creature_formations: links(
+    'Leader and member placement GUIDs and movement rules for NPC formations',
+    ['memberGUID'],
+    ({ row, link }) => {
+      link('npc-spawn', row.leaderGUID, 'formation-member', 'npc-spawn', row.memberGUID, row)
+    }
+  ),
+  linked_respawn: links(
+    'Instance respawn dependencies among creature and game object placements',
+    ['guid', 'linkType'],
+    ({ row, link }) => {
+      const types = [
+        ['npc-spawn', 'npc-spawn'],
+        ['npc-spawn', 'game-object-spawn'],
+        ['game-object-spawn', 'game-object-spawn'],
+        ['game-object-spawn', 'npc-spawn']
+      ][numeric(row.linkType)]
+      if (types) {
+        const [dependent, master] = types
+        link(dependent, row.guid, 'respawn-depends-on', master, row.linkedGuid, row)
+      }
+    }
+  ),
+  creature_summon_groups: {
+    ...links(
+      'Creature, game object and map summon groups with creature placements',
+      ['summonerType', 'summonerId', 'groupId', 'entry', 'position_x', 'position_y', 'position_z'],
+      ({ row, group, link }) => {
+        const type = ['npc', 'game-object', 'map'][numeric(row.summonerType)]
+        if (type) {
+          const id = `${type}:${row.summonerId}:${row.groupId}`
+          if (
+            group(
+              'summon-group',
+              id,
+              `Summon group ${id}`,
+              `creature_summon_groups[summonerType=${row.summonerType},summonerId=${row.summonerId},groupId=${row.groupId}]`
+            )
+          ) {
+            link(type, String(row.summonerId), 'summon-group', 'summon-group', id)
+          }
+          link('summon-group', id, 'summons', 'npc', row.entry, row)
+        }
+      }
+    ),
+    types: ['summon-group']
+  },
+  mail_level_reward: entity(
+    'level-mail-reward',
+    'Mail rewards for reaching a level by race mask',
+    ['level', 'raceMask'],
+    {
+      refs: [
+        ['mailTemplateId', 'mail-template', 'mail-template'],
+        ['senderEntry', 'npc', 'sender']
+      ],
+      write({ id, row, link }) {
+        const mask = numeric(row.raceMask)
+        for (const race of playableRaces) {
+          if ((mask & (1 << (race - 1))) !== 0) {
+            link('race', race, 'level-mail-reward', 'level-mail-reward', id, { level: row.level })
+          }
+        }
+      }
+    }
+  ),
+  player_factionchange_achievement: factionChange('achievement'),
+  player_factionchange_items: factionChange('item'),
+  player_factionchange_quests: factionChange('quest'),
+  player_factionchange_reputations: factionChange('faction'),
+  player_factionchange_spells: factionChange('spell'),
+  player_factionchange_titles: factionChange('title'),
+  player_totem_model: stagedRow(
+    'race-totem-model',
+    'Totem creature display model by race and totem slot',
+    ['TotemSlot', 'RaceId'],
+    ['race', 'RaceId', 'totem-model'],
+    [['DisplayId', 'creature-display-info', 'display']]
+  ),
+  spell_bonus_data: stagedRow(
+    'spell-coefficients',
+    'Server spell and attack power scaling values',
+    ['entry'],
+    ['spell', 'entry', 'coefficients'],
+    [],
+    ['comments']
+  ),
+  spell_threat: stagedRow(
+    'spell-threat',
+    'Flat, percentage and attack power threat modifiers',
+    ['entry'],
+    ['spell', 'entry', 'threat']
+  ),
+  spell_proc: entity(
+    'spell-proc-rule',
+    'Server proc conditions, charges, chance and cooldown by spell',
+    ['SpellId'],
+    {
+      write({ id, row, link }) {
+        const spell = numeric(row.SpellId)
+        link('spell', Math.abs(spell), 'proc-rule', 'spell-proc-rule', id, { allRanks: spell < 0 })
+      }
+    }
+  ),
+  spell_group: {
+    ...links(
+      'Spell memberships and nested groups for stacking rules',
+      ['id', 'spell_id'],
+      ({ row, group, link }) => {
+        const id = String(row.id)
+        const spell = numeric(row.spell_id)
+        group('spell-group', id, `Spell group ${id}`, `spell_group[id=${id}]`)
+        link('spell-group', id, 'member', spell < 0 ? 'spell-group' : 'spell', Math.abs(spell))
+      }
+    ),
+    types: ['spell-group']
+  },
+  spell_group_stack_rules: stagedRow(
+    'spell-stack-rule',
+    'Server stacking behavior by spell group',
+    ['group_id'],
+    ['spell-group', 'group_id', 'stack-rule']
   ),
   ...Object.fromEntries(lootTables.map((table) => [table, lootTable(table)]))
 }
