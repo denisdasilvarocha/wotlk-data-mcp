@@ -1,5 +1,6 @@
 import { coverage, detail, relationships, search } from '../src/query.ts'
 import { createWriter } from '../src/storage.ts'
+import { createWorldRowWriter } from '../src/world-records.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vite-plus/test'
 
@@ -149,6 +150,140 @@ describe('SQLite catalog queries', () => {
     expect(() => search(db, { filters: { minItemLevel: 220, maxItemLevel: 180 } })).toThrow(
       /minItemLevel/
     )
+  })
+
+  it('pages crafted equipment across name tiers and keeps spell evidence with its item', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    const gear = {
+      inventoryType: 8,
+      armorSubclass: 1,
+      itemLevel: 226,
+      requiredLevel: 80,
+      quality: 4
+    }
+    const filters = { inventoryType: 8, minItemLevel: 226, acquisitionMethod: 'craft' } as const
+    for (const [id, name] of [
+      ['1', 'Boots'],
+      ['2', 'Boots of Light'],
+      ['3', 'Dark Boots']
+    ]) {
+      add(writer, 'item', id, name, gear)
+      writer.link({
+        fromType: 'spell',
+        fromId: '900',
+        relation: 'creates-item',
+        toType: 'item',
+        toId: id,
+        source: 'dbc:Spell.dbc'
+      })
+    }
+    writer.record({
+      type: 'spell',
+      id: '900',
+      name: 'Sew Boots',
+      source: 'dbc:Spell.dbc',
+      locator: 'Spell.dbc#row=76'
+    })
+    writer.link({
+      fromType: 'spell',
+      fromId: '901',
+      relation: 'creates-item',
+      toType: 'item',
+      toId: '1',
+      source: 'dbc:Spell.dbc'
+    })
+    add(writer, 'item', '4', 'Boots', gear)
+    add(writer, 'item', '5', 'Boots', { ...gear, inventoryType: 5 })
+    writer.link({
+      fromType: 'spell',
+      fromId: '900',
+      relation: 'creates-item',
+      toType: 'item',
+      toId: '5',
+      source: 'dbc:Spell.dbc'
+    })
+    const args = { query: 'Boots', filters, limit: 1 }
+    const first = search(db, args)
+    expect(first.records).toMatchObject([
+      {
+        id: '1',
+        source: 'item',
+        locator: 'item:1',
+        craftingSpells: [
+          { id: '900', name: 'Sew Boots', source: 'dbc:Spell.dbc', locator: 'Spell.dbc#row=76' },
+          { id: '901' }
+        ]
+      }
+    ])
+    expect(first.records[0].craftingSpells?.[1]).toEqual({ id: '901' })
+    const second = search(db, { ...args, cursor: first.nextCursor })
+    const third = search(db, { ...args, cursor: second.nextCursor })
+    expect([second.records[0].id, third.records[0].id, third.nextCursor]).toEqual([
+      '2',
+      '3',
+      undefined
+    ])
+    expect(() =>
+      search(db, {
+        ...args,
+        filters: { ...filters, acquisitionMethod: 'quest' },
+        cursor: first.nextCursor
+      })
+    ).toThrow(/cursor/i)
+    expect(search(db, { query: 'Bootz', filters }).suggestions?.records).toEqual([
+      { type: 'item', id: '1', name: 'Boots' }
+    ])
+    expect(() => search(db, { filters, types: ['spell'] })).toThrow(/item record type/)
+    expect(() => search(db, { filters: { inventoryType: -1 } })).toThrow(/nonnegative/)
+    expect(search(db, { query: '1' }).records[0]).not.toHaveProperty('craftingSpells')
+    for (const [type, id, direction] of [
+      ['item', '1', 'incoming'],
+      ['spell', '900', 'outgoing']
+    ]) {
+      expect(relationships(db, { type, id, relation: 'creates-item' }).links[0]).toMatchObject({
+        direction,
+        source: 'dbc:Spell.dbc',
+        locator: 'Spell.dbc#row=76'
+      })
+    }
+  })
+
+  it('filters by known acquisition links and does not infer loot ownership from a table ID', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    const write = createWorldRowWriter(writer)
+    for (const id of ['1', '2', '3', '4', '5']) {
+      add(writer, 'item', id, `Item ${id}`)
+    }
+    write('creature_template', { entry: 20, name: 'Keeper', lootid: 100 })
+    write('reference_loot_template', { Entry: 40, Item: 1, GroupId: 1 })
+    write('reference_loot_template', { Entry: 40, Item: 2, GroupId: 2 })
+    write('creature_loot_template', { Entry: 100, Item: 1, Reference: 40, GroupId: 1 })
+    write('creature_loot_template', { Entry: 20, Item: 3 })
+    for (const [fromType, relation, toId] of [
+      ['npc', 'sells', '4'],
+      ['quest', 'sells', '1'],
+      ['quest', 'choice-reward', '3'],
+      ['quest', 'guaranteed-reward', '5'],
+      ['quest', 'required-item', '2']
+    ]) {
+      writer.link({ fromType, fromId: '20', relation, toType: 'item', toId, source: 'world' })
+    }
+    for (const [method, ids] of [
+      ['loot', ['1']],
+      ['vendor', ['4']],
+      ['quest', ['3', '5']]
+    ] as const) {
+      expect(
+        search(db, { filters: { acquisitionMethod: method } }).records.map((r) => r.id)
+      ).toEqual(ids)
+    }
+    writer.source(source('dbc:Spell.dbc', ['spell'], { status: 'skipped' }))
+    const empty = search(db, { filters: { acquisitionMethod: 'craft' } })
+    expect(empty.records).toEqual([])
+    expect(empty.coverage.status).toBe('partial')
+    expect(empty.coverage.domains).toContainEqual({ type: 'spell', status: 'missing' })
   })
 
   it('restricts numeric spell rank to the client rank label and includes row provenance', () => {

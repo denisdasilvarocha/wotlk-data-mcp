@@ -122,6 +122,7 @@ async function verifyCatalog(cli) {
       'get_relationships',
       'get_coverage',
       'get_item_sources',
+      'get_crafting_materials',
       'get_trainer_spells'
     ]) {
       assert(

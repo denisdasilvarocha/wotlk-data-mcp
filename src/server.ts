@@ -1,4 +1,5 @@
 import packageInfo from '../package.json' with { type: 'json' }
+import { craftingMaterials } from './crafting.ts'
 import { npcFacts } from './gameplay-location.ts'
 import { spellFacts } from './gameplay-spell.ts'
 import { coverage, detail, relationships, search } from './query.ts'
@@ -54,7 +55,7 @@ export async function serve(path: string): Promise<void> {
     { name: packageInfo.name, version: packageInfo.version },
     {
       instructions:
-        'Offline Wrath 3.3.5a, build 12340. For a known ID use get_record with its type and string ID. For a whole name use search with types and match="exact". Check same-name ranks, hands, factions and difficulties. Discover relation names with get_relationships view="summary" before filtering. Loaded coverage with no match does not prove absence. Cite source and locator. For complete results follow nextCursor with the original filters.'
+        'Offline Wrath 3.3.5a, build 12340. For a known ID use get_record with its type and string ID. Lua function and event names are IDs; use view="full" for their documentation. For a whole name use search with types and match="exact". Check same-name ranks, hands, factions and difficulties. Discover relation names with get_relationships view="summary" before filtering. No match does not prove absence. Cite source and locator; a record ID is not a DBC row number. Follow nextCursor with the original filters.'
     }
   )
 
@@ -62,7 +63,7 @@ export async function serve(path: string): Promise<void> {
     'search',
     {
       description:
-        'Find English names or source IDs. Use a type and exact match for whole names, prefix for name starts, contains for substrings. Spell results can include NPC variants; filter by spellRank and check summary.NameSubtext_lang. A miss can suggest names.',
+        'Find names and IDs, or list items by slot and acquisition method without a name. Use typed exact match for whole names. Craft-filtered items include their creating spells. Spell names may have NPC variants; use spellRank and check the rank label.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         query: z.string().optional().describe('English name, documented symbol, or source ID'),
@@ -73,6 +74,8 @@ export async function serve(path: string): Promise<void> {
           .strictObject({
             quality: nonnegativeInteger,
             armorSubclass: nonnegativeInteger,
+            inventoryType: nonnegativeInteger.describe('Equipment slot ID, e.g. 8 for feet'),
+            acquisitionMethod: z.enum(['loot', 'vendor', 'craft', 'quest']).optional(),
             minRequiredLevel: nonnegativeInteger,
             maxRequiredLevel: nonnegativeInteger,
             minItemLevel: nonnegativeInteger,
@@ -155,7 +158,7 @@ export async function serve(path: string): Promise<void> {
     'get_item_sources',
     {
       description:
-        'Find how to obtain an item. Use all for every method, vendor for sellers and locations, craft for spells, quest for rewards, or loot for drops and chests. Status is known, unknown, or missing-entity. Label estimated map coordinates.',
+        'Find item acquisition evidence. Use vendor for sellers, locations and costs; craft for creating spells; quest for rewards; loot for drops, chest spawns and difficulty evidence. Use all for every method. Label estimated coordinates. Unknown is not proof of absence.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         id: recordKey.id.describe('Item ID as a string'),
@@ -167,6 +170,25 @@ export async function serve(path: string): Promise<void> {
       })
     },
     (args): CallToolResult => toolResult(itemSources(db, args))
+  )
+
+  server.registerTool(
+    'get_crafting_materials',
+    {
+      description:
+        'Plan a finished item quantity using profession recipes. Returns steps, yields and a combined shopping list. An incomplete plan reports blockers, not guessed totals. Choose a recipe or buy an intermediate. For item-use conversions inspect get_item_sources instead.',
+      annotations: readOnly,
+      inputSchema: z.strictObject({
+        id: recordKey.id.describe('Finished item ID as a string, not a spell ID'),
+        quantity: z.int().positive().optional().describe('Finished items wanted, default 1'),
+        recipeChoices: z
+          .record(z.string().min(1), z.string().min(1))
+          .optional()
+          .describe('Output item ID to chosen crafting spell ID'),
+        buyItemIds: z.array(z.string().min(1)).optional().describe('Intermediates to buy as-is')
+      })
+    },
+    (args): CallToolResult => toolResult(craftingMaterials(db, args))
   )
 
   server.registerTool(

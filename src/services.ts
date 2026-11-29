@@ -1,3 +1,4 @@
+import { directFilters, lootPaths, sourceDomains } from './acquisition.ts'
 import { npcFacts } from './gameplay-location.ts'
 import {
   coverage,
@@ -62,19 +63,6 @@ type Method = (typeof methods)[number]
 type ItemSourcesArgs = PageArgs & { method?: Method | 'all' }
 type EvidenceStatus = 'known' | 'unknown' | 'missing-entity'
 
-const sourceDomains: Record<Method, string[]> = {
-  loot: ['loot-entry', 'loot-table'],
-  vendor: ['npc', 'vendor-stock', 'npc-spawn'],
-  craft: ['spell'],
-  quest: ['quest']
-}
-
-const directFilters = {
-  vendor: "from_type = 'npc' AND relation = 'sells'",
-  craft: "from_type = 'spell' AND relation = 'creates-item'",
-  quest: "from_type = 'quest' AND relation IN ('choice-reward', 'guaranteed-reward')"
-}
-
 interface DirectSource {
   method: Exclude<Method, 'loot'>
   kind: string
@@ -83,6 +71,7 @@ interface DirectSource {
   ownerEvidence: Evidence
   detail: Record<string, unknown>
   location?: ReturnType<typeof sellerLocation>
+  price?: VendorPrice
 }
 
 interface LootSource {
@@ -92,6 +81,7 @@ interface LootSource {
   ownerEvidence: Evidence
   baseNpc?: Entity
   difficulty?: Evidence & { slot: number | null }
+  objectSpawns?: ObjectSpawns
   path: LootEntry[]
 }
 
@@ -177,53 +167,6 @@ function cursorId(value: string): number {
   return id
 }
 
-// Walk toward the owners, keeping each route through a shared reference table.
-const lootPaths = `
-  WITH RECURSIVE paths AS (
-    SELECT membership.from_id AS table_id, printf('%016x', membership.link_id) AS path_key,
-      '|' || hex(membership.from_id) || '|' AS visited_tables,
-      coalesce(json_extract(entry.summary, '$.groupId'), 0) AS entry_group, 1 AS leaf
-    FROM links AS item INDEXED BY links_to
-    CROSS JOIN links AS membership INDEXED BY links_to ON
-      membership.to_type = 'loot-entry' AND membership.to_id = item.from_id AND
-      membership.from_type = 'loot-table' AND membership.relation = 'loot-entry'
-    CROSS JOIN records AS entry ON entry.type = 'loot-entry' AND entry.id = item.from_id
-    WHERE item.to_type = 'item' AND item.to_id = $id AND item.from_type = 'loot-entry' AND
-      item.relation = 'loot-item'
-
-    UNION ALL
-
-    SELECT membership.from_id, paths.path_key || printf('%016x', membership.link_id),
-      paths.visited_tables || hex(membership.from_id) || '|', 0, 0
-    FROM paths
-    CROSS JOIN links AS reference INDEXED BY links_to ON
-      reference.to_type = 'loot-table' AND reference.to_id = paths.table_id AND
-      reference.from_type = 'loot-entry' AND reference.relation = 'references-loot'
-    CROSS JOIN links AS membership INDEXED BY links_to ON
-      membership.to_type = 'loot-entry' AND membership.to_id = reference.from_id AND
-      membership.from_type = 'loot-table' AND membership.relation = 'loot-entry'
-    CROSS JOIN records AS entry ON entry.type = 'loot-entry' AND entry.id = reference.from_id
-    WHERE instr(paths.visited_tables, '|' || hex(membership.from_id) || '|') = 0 AND (
-      coalesce(json_extract(entry.summary, '$.groupId'), 0) = 0 OR
-      (paths.leaf = 1 AND json_extract(entry.summary, '$.groupId') = paths.entry_group)
-    )
-  ), owners AS (
-    SELECT paths.path_key, paths.table_id, owner.link_id AS owner_id,
-      coalesce(difficulty.link_id, 0) AS difficulty_id
-    FROM paths
-    CROSS JOIN links AS owner INDEXED BY links_to ON
-      owner.to_type = 'loot-table' AND owner.to_id = paths.table_id AND (
-        (owner.relation = 'loot' AND owner.from_type IN ('npc', 'game-object', 'item', 'spell', 'mail-template')) OR
-        (owner.from_type = 'npc' AND owner.relation IN ('pickpocket-loot', 'skinning-loot')) OR
-        (owner.from_type = 'area' AND owner.relation = 'fishing-loot') OR
-        (owner.from_type = 'item' AND owner.relation IN ('disenchants-into', 'milling-loot', 'prospecting-loot'))
-      )
-    LEFT JOIN links AS difficulty INDEXED BY links_to ON owner.from_type = 'npc' AND
-      difficulty.to_type = 'npc' AND difficulty.to_id = owner.from_id AND
-      difficulty.from_type = 'npc' AND difficulty.relation = 'difficulty-variant'
-  )
-`
-
 function lootRows(
   db: DatabaseSync,
   id: string,
@@ -245,7 +188,7 @@ function lootRows(
   const cursorKey = '(path_key, owner_id, difficulty_id)'
   const cursorParams = '($path, $owner, $difficulty)'
   const rows = db
-    .prepare(`${lootPaths}
+    .prepare(`${lootPaths('$id')}
       SELECT * FROM owners WHERE ${cursorKey} ${cursor === undefined ? '>' : '>='} ${cursorParams}
       ORDER BY path_key, owner_id, difficulty_id LIMIT $limit
     `)
@@ -308,6 +251,173 @@ function sellerLocation(db: DatabaseSync, owner: Entity): ReturnType<typeof npcF
       zoneMapInference: spawn.zoneMapInference,
       nearbyPointOfInterest: spawn.nearbyPointOfInterest
     }))
+  }
+}
+
+type DifficultyRecord = Evidence & {
+  id: string
+  name: string
+  maxPlayers: number | null
+  message: string | null
+}
+
+interface ObjectSpawns {
+  status: 'known' | 'no-recorded-spawn'
+  truncated: boolean
+  spawns: (Evidence & {
+    id: string
+    mapId: string | null
+    spawnMask: number | null
+    modes: { difficulty: number; records: DifficultyRecord[] }[]
+  })[]
+}
+
+interface VendorPrice {
+  extendedCostId: number | null
+  extendedCost:
+    | (Evidence & {
+        id: string
+        honorPoints: number | null
+        arenaPoints: number | null
+        requiredArenaRating: number | null
+        arenaBracket: number | null
+        itemPurchaseGroup: number | null
+        items: (Pick<Entity, 'id' | 'name' | 'evidence'> & { count: number | null })[] | null
+      })
+    | null
+  baseBuyPriceCopper: number | null
+  moneyCopper: number | null
+  buyCount: number | null
+  flagsExtra: number | null
+  requiredReputationFaction: number | null
+  requiredReputationRank: number | null
+}
+
+function objectSpawns(
+  db: DatabaseSync,
+  ownerId: string,
+  maps: Map<string, Map<number, DifficultyRecord[]>>
+): ObjectSpawns {
+  const limit = 4
+  const rows = db
+    .prepare(`
+    SELECT l.to_id AS id, l.source, coalesce(s.locator,json_extract(l.detail,'$.locator')) AS locator,
+      json_extract(s.summary,'$.map') AS map, json_extract(s.summary,'$.spawnMask') AS mask
+    FROM links l LEFT JOIN records s ON s.type=l.to_type AND s.id=l.to_id
+    WHERE l.from_type='game-object' AND l.from_id=? AND l.relation='spawn'
+      AND l.to_type='game-object-spawn' ORDER BY l.link_id LIMIT ?
+  `)
+    .all(ownerId, limit + 1)
+  return {
+    status: rows.length ? 'known' : 'no-recorded-spawn',
+    truncated: rows.length > limit,
+    spawns: rows.slice(0, limit).map((row) => {
+      const mapId = row.map === null ? null : String(row.map)
+      const spawnMask = number(row.mask)
+      let difficulties = mapId === null ? undefined : maps.get(mapId)
+      if (mapId !== null && !difficulties) {
+        difficulties = new Map()
+        // Range-scan only the small DBC type, not all incoming links to a continent.
+        for (const mode of db
+          .prepare(`
+          SELECT id,name,source,locator,json_extract(summary,'$.Difficulty') AS difficulty,
+            json_extract(summary,'$.MaxPlayers') AS players,
+            json_extract(detail,'$.Message_lang') AS message FROM records
+          WHERE type='map-difficulty' AND json_extract(summary,'$.MapID')=?
+          ORDER BY id
+        `)
+          .all(Number(mapId))) {
+          const slot = number(mode.difficulty)
+          if (slot === null) {
+            continue
+          }
+          const matches = difficulties.get(slot) ?? []
+          matches.push({
+            id: textColumn(mode, 'id'),
+            name: textColumn(mode, 'name'),
+            source: textColumn(mode, 'source'),
+            locator: textColumn(mode, 'locator'),
+            maxPlayers: number(mode.players),
+            message: text(mode.message)
+          })
+          difficulties.set(slot, matches)
+        }
+        maps.set(mapId, difficulties)
+      }
+      const modes = []
+      for (let bits = spawnMask ?? 0, difficulty = 0; bits > 0; bits >>>= 1, difficulty++) {
+        if ((bits & 1) !== 0) {
+          modes.push({ difficulty, records: difficulties?.get(difficulty) ?? [] })
+        }
+      }
+      return {
+        id: textColumn(row, 'id'),
+        source: textColumn(row, 'source'),
+        locator: text(row.locator),
+        mapId,
+        spawnMask,
+        modes
+      }
+    })
+  }
+}
+
+function vendorPrice(
+  record: StatementSync,
+  item: Record<string, unknown>,
+  extendedCostId: number | null
+): VendorPrice {
+  const baseBuyPriceCopper = number(item.BuyPrice)
+  const flags = number(item.FlagsExtra)
+  // TrinityCore ITEM_FLAG2_DONT_IGNORE_BUY_PRICE applies BuyPrice alongside ExtendedCost.
+  const moneyCopper =
+    extendedCostId === 0 || (flags !== null && (flags & 4) !== 0)
+      ? baseBuyPriceCopper
+      : extendedCostId !== null && flags !== null
+        ? 0
+        : null
+  const cost = extendedCostId ? record.get('item-extended-cost', String(extendedCostId)) : undefined
+  const data = cost?.detail ? parseObject(cost, 'detail') : undefined
+  const counts = data?.ItemCount
+  const extendedCost =
+    cost && data
+      ? {
+          id: String(extendedCostId),
+          source: textColumn(cost, 'source'),
+          locator: textColumn(cost, 'locator'),
+          honorPoints: number(data.HonorPoints),
+          arenaPoints: number(data.ArenaPoints),
+          requiredArenaRating: number(data.RequiredArenaRating),
+          arenaBracket: number(data.ArenaBracket),
+          itemPurchaseGroup: number(data.ItemPurchaseGroup),
+          items: Array.isArray(data.ItemID)
+            ? data.ItemID.flatMap((value, slot) => {
+                if (typeof value !== 'number' || value <= 0) {
+                  return []
+                }
+                const id = String(value)
+                const token = entity(record.get('item', id), 'item', id)
+                return [
+                  {
+                    id,
+                    name: token.name,
+                    evidence: token.evidence,
+                    count: Array.isArray(counts) ? number(counts[slot]) : null
+                  }
+                ]
+              })
+            : null
+        }
+      : null
+  return {
+    extendedCostId,
+    extendedCost,
+    baseBuyPriceCopper,
+    moneyCopper,
+    buyCount: number(item.BuyCount),
+    flagsExtra: flags,
+    requiredReputationFaction: number(item.RequiredReputationFaction),
+    requiredReputationRank: number(item.RequiredReputationRank)
   }
 }
 
@@ -380,6 +490,14 @@ export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSource
   `)
   const cachedEntries = new Map<string, LootEntry>()
   const locations = new Map<string, ReturnType<typeof sellerLocation>>()
+  const maps = new Map<string, Map<number, DifficultyRecord[]>>()
+  const spawnEvidence = new Map<string, ObjectSpawns>()
+  const prices = new Map<number | null, VendorPrice>()
+  const priceRecord = page.some(({ method }) => method === 'vendor')
+    ? db.prepare('SELECT name, source, locator, detail FROM records WHERE type = ? AND id = ?')
+    : undefined
+  const itemPriceRow = priceRecord?.get('item', id)
+  const itemPrice = itemPriceRow?.detail ? parseObject(itemPriceRow, 'detail') : {}
   const sources = page.map(({ method, row }): LootSource | DirectSource => {
     if (method !== 'loot') {
       const type = textColumn(row, 'from_type')
@@ -396,6 +514,15 @@ export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSource
         detail
       }
       if (method === 'vendor') {
+        if (priceRecord) {
+          const costId = number(detail.extendedCostId)
+          let price = prices.get(costId)
+          if (!price) {
+            price = vendorPrice(priceRecord, itemPrice, costId)
+            prices.set(costId, price)
+          }
+          source.price = price
+        }
         let location = locations.get(ownerId)
         if (!location) {
           location = sellerLocation(db, owner)
@@ -416,6 +543,14 @@ export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSource
       owner: entity(record.get(ownerType, ownerId), ownerType, ownerId),
       ownerEvidence: linkEvidence(ownerLink),
       path: []
+    }
+    if (ownerType === 'game-object') {
+      let spawns = spawnEvidence.get(ownerId)
+      if (!spawns) {
+        spawns = objectSpawns(db, ownerId, maps)
+        spawnEvidence.set(ownerId, spawns)
+      }
+      source.objectSpawns = spawns
     }
     const key = textColumn(row, 'path_key')
     for (let offset = key.length; offset > 0; offset -= 16) {

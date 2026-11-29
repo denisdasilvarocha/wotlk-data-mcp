@@ -89,3 +89,20 @@ The inventory comparison measures one response, not the cost of downloading all 
 The same model answered one player question three times per build over stdio: who sells Recipe: Westfall Stew, where the seller is and whether the recipe drops. All six answers identified item 728, seller 340, the estimated Stormwind coordinates and the lack of recorded loot evidence. Median tool calls fell from five to four. Median tool-result text fell from 2,343 to 782 tokens, excluding discovery, prompts and answers. This is one workflow, not a general accuracy rate. The executable evaluator separately passed 37 scenarios with ten measured repetitions each.
 
 The substring prototype sampled 62,364 records across 279 types. Its trigram index added 6,483,968 bytes to the sample. Ten alternating warm trials agreed on ordered results. For `king's`, the scan and index medians were 2.067 ms and 0.158 ms. For `the`, they were 0.011 ms and 1.054 ms. The bundled catalog retains the scan; the index cost does not benefit every query.
+
+## Player workflows
+
+`node scripts/evaluate-catalog.mjs` now times 42 checked requests. Five exercise crafted plate leggings, a 15-bar bronze order, a two-item hood trade-in and both ten-player Ramaladni’s Blade chest variants. Separate acceptance checks cover pagination, ambiguous recipes, missing items and a transport spawn without a matching difficulty record.
+
+On the same build-12340 snapshot, independent agents answered 22 questions using only MCP. Sixteen had an original-server comparison. Twelve were questions from the previous run; four were fresh questions answered on both versions. The remaining six tested only the rebuilt server.
+
+| Matched questions | Original calls | Rebuilt calls | Original result tokens | Rebuilt result tokens |
+| --- | --: | --: | --: | --: |
+| Previous 12 | 94 | 61 | 53,909 | 34,526 |
+| Four fresh questions | 56 | 19 | 34,350 | 5,042 |
+
+Token counts use `o200k_base` on tool-result text once per call, including duplicate and rejected calls. They exclude discovery, prompts and answers. Discovery grew from 1,755 to 2,070 tokens. Exact-text replay alternated the two built CLIs against the same SQLite file for seven measured rounds after two warmups. The cloth-boots workflow fell from 6.64 ms to 1.03 ms median and returned both item and spell locators in one call. These are warm MCP round trips, not model response times.
+
+The rebuilt agents gave the expected gameplay facts for all ten fresh questions. One described the correct 20-crystal Eternal Fire total as an estimate rather than a documented conversion. Not all routes improved: the first Frostweave Bag agent bypassed the planner, and the Lua return-value agent requested the full coverage inventory. The comparison is one agent path per question and build, not an accuracy rate or a model-independent speedup.
+
+The original test console printed discovery on one line, which the terminal could truncate. With the entire tool list visible, four questions were repeated separately on both versions: two Frostweave Bags, `AbandonQuest`, the Sanctified Bloodmage Hood trade-in and the Runed Cardinal Ruby design. All eight answers gave the requested facts. Calls fell from 37 to 14 and result tokens from 23,059 to 9,092. The rebuilt agent used the planner for the bags and went directly to the two Lua function records. These repeats are not included in the table above.

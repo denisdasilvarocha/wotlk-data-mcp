@@ -12,6 +12,9 @@ For a known English name, pass `types` and `match: "exact"` to `search`. Use `ma
 | Which items are named Warglaive of Azzinoth? | `search` | `{"types":["item"],"query":"Warglaive of Azzinoth","match":"exact"}` |
 | Which boss drops Last Laugh, and which difficulty owns the loot? | `get_item_sources` | `{"id":"40402"}` |
 | Who sells Recipe: Westfall Stew and where? | `get_item_sources` | `{"id":"728","method":"vendor"}` |
+| What does the Runed Cardinal Ruby design cost in vendor tokens? | `get_item_sources` | `{"id":"46916","method":"vendor"}` |
+| What materials do I need for two Frostweave Bags? | `get_crafting_materials` | `{"id":"41599","quantity":2}` |
+| Which crafted epic cloth boots require level 80 and have item level 226? | `search` | `{"filters":{"inventoryType":8,"acquisitionMethod":"craft","quality":4,"armorSubclass":1,"minRequiredLevel":80,"maxRequiredLevel":80,"minItemLevel":226,"maxItemLevel":226}}` |
 | Which sources does the catalog know for the recipe? | `get_item_sources` | `{"id":"728","method":"all"}` |
 | Does Gelman Stonehand teach Smelt Silver? | `get_trainer_spells` | `{"id":"5513","query":"Smelt Silver"}` |
 | How much reputation does The Light of Dawn award? | `get_record` | `{"type":"quest","id":"12801","view":"full"}` |
@@ -25,6 +28,10 @@ Item level measures equipment strength. Required level is the character level ne
 Use `get_coverage` with `{"types":["item","spell"]}` to distinguish missing data from an empty result. Add `includeSources: true` to page through input revisions, checksums, import status and row counts. Use `limit` and `cursor` only with `includeSources: true`. Source pages default to 20 rows.
 
 `get_item_sources` defaults to `method: "loot"`. Choose `vendor`, `craft`, `quest` or `all` for other acquisition questions. Keep estimated seller map coordinates distinct from recorded world coordinates. For items and trainer lessons, `missing-entity` means the requested item or NPC is not in the snapshot. `unknown` means no evidence matched the request. `known` means the catalog returned evidence. A loaded domain does not prove that an empty result is exhaustive in the game.
+
+For a chest, compare its spawn mask with the recorded map difficulty. Cite the returned locator, not the DBC record ID as a row number. Vendor extended costs can include multiple items or points. A price from an item template alone does not establish a token vendor’s total charge.
+
+`get_crafting_materials` plans profession recipes for the finished **item** ID, not the spell ID. Its shopping list counts each base material once across the plan. Inspect the yields and casts before buying. For competing recipes, pass `recipeChoices` keyed by output item ID. Use `buyItemIds` to stop at a chosen intermediate. An incomplete plan does not provide exact totals. For non-profession item conversions, inspect creating spells with `get_item_sources` and check whether using the source item consumes it.
 
 Call `get_relationships` with `view: "summary"` to discover relation names and directions before filtering. Use the default detail view to read evidence and page through links. A link retains its referenced type and ID even when its target record is absent. NPC stock uses outgoing `sells`. Quest givers and recipients use incoming `starts` and `ends`.
 

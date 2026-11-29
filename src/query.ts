@@ -1,3 +1,4 @@
+import { directFilters, lootPaths, sourceDomains } from './acquisition.ts'
 import { createHash } from 'node:crypto'
 
 import type { CatalogLink, CatalogRecord, Source } from './catalog-types.ts'
@@ -30,6 +31,8 @@ interface LookupArgs {
 export interface SearchFilters {
   quality?: number
   armorSubclass?: number
+  inventoryType?: number
+  acquisitionMethod?: keyof typeof sourceDomains
   minRequiredLevel?: number
   maxRequiredLevel?: number
   minItemLevel?: number
@@ -84,8 +87,12 @@ interface QueryCoverage {
 
 export type SearchSummary = Pick<CatalogRecord, 'type' | 'id' | 'name' | 'summary'>
 
+type CraftingSpell = Pick<CatalogRecord, 'id'> &
+  Partial<Pick<CatalogRecord, 'name' | 'source' | 'locator'>>
+
 export interface SearchResult extends QueryCoverage {
-  records: (SearchSummary & Partial<Pick<CatalogRecord, 'source' | 'locator'>>)[]
+  records: (SearchSummary &
+    Partial<Pick<CatalogRecord, 'source' | 'locator'>> & { craftingSpells?: CraftingSpell[] })[]
   nextCursor?: string
 }
 
@@ -126,6 +133,7 @@ interface RelationshipSummary extends RelationshipContext {
 const itemFilters: Record<string, string> = {
   quality: 'quality = ?',
   armorSubclass: 'armor_subclass = ?',
+  inventoryType: "json_extract(summary, '$.inventoryType') = ?",
   minRequiredLevel: 'required_level >= ?',
   maxRequiredLevel: 'required_level <= ?',
   minItemLevel: 'item_level >= ?',
@@ -134,6 +142,7 @@ const itemFilters: Record<string, string> = {
 
 const filterTypes = new Map<string, string>([
   ...Object.keys(itemFilters).map((key): [string, string] => [key, 'item']),
+  ['acquisitionMethod', 'item'],
   ['subsystem', 'offset'],
   ['spellRank', 'spell']
 ])
@@ -547,6 +556,7 @@ function configureFilters(
   const conditions: string[] = []
   const values: SQLInputValue[] = []
   let filterType: string | undefined
+  let acquisitionCondition: string | undefined
   if (!isObject(filters)) {
     throw new Error('filters must be an object')
   }
@@ -568,6 +578,16 @@ function configureFilters(
       values.push(stringArg(value, key).toLowerCase())
       continue
     }
+    if (key === 'acquisitionMethod') {
+      if (value === 'loot') {
+        acquisitionCondition = `EXISTS (${lootPaths('r.id')} SELECT 1 FROM owners)`
+      } else if (value === 'craft' || value === 'vendor' || value === 'quest') {
+        acquisitionCondition = `EXISTS (SELECT 1 FROM links WHERE to_type = 'item' AND to_id = r.id AND ${directFilters[value]})`
+      } else {
+        throw new Error('acquisitionMethod must be craft, vendor, quest, or loot')
+      }
+      continue
+    }
     const min = key === 'spellRank' ? 1 : 0
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min) {
       throw new Error(`${key} must be a ${min ? 'positive' : 'nonnegative'} integer`)
@@ -579,6 +599,9 @@ function configureFilters(
       conditions.push(itemFilters[key])
       values.push(value)
     }
+  }
+  if (acquisitionCondition) {
+    conditions.push(acquisitionCondition)
   }
   const { minRequiredLevel, maxRequiredLevel, minItemLevel, maxItemLevel } = filters
   if (
@@ -730,6 +753,36 @@ function suggestRecords(
     .map(({ type, id, name }) => ({ type, id, name }))
 }
 
+function attachCraftingSpells(db: DatabaseSync, records: SearchResult['records']): void {
+  if (!records.length) {
+    return
+  }
+  const items = new Map(records.map((item) => [item.id, item]))
+  const rows = db
+    .prepare(`
+    SELECT DISTINCT l.to_id, l.from_id, s.name, s.source, s.locator
+    FROM links l LEFT JOIN records s ON s.type = 'spell' AND s.id = l.from_id
+    WHERE l.to_type = 'item' AND l.to_id IN (${placeholders(items.size)}) AND ${directFilters.craft}
+    ORDER BY l.to_id, l.from_id
+  `)
+    .all(...items.keys())
+  for (const row of rows) {
+    const item = items.get(textColumn(row, 'to_id'))
+    if (!item) {
+      throw new Error('Invalid crafting spell result')
+    }
+    const spells = (item.craftingSpells ??= [])
+    spells.push({
+      id: textColumn(row, 'from_id'),
+      ...(row.name !== null && {
+        name: textColumn(row, 'name'),
+        source: textColumn(row, 'source'),
+        locator: textColumn(row, 'locator')
+      })
+    })
+  }
+}
+
 export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
   const query =
     args.query === undefined || args.query === ''
@@ -761,17 +814,18 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
   }
   const alias = recordAliases.get(query)
   const tiers = searchTiers(query, match, alias && types?.includes(alias.type) ? alias : undefined)
-  const rankFiltered = args.filters?.spellRank !== undefined
+  const method = args.filters?.acquisitionMethod
+  const includeEvidence = args.filters?.spellRank !== undefined || method === 'craft'
   const cursor = args.cursor === undefined ? undefined : decodeCursor(args.cursor, scope, 2)
   let anchor: Row | undefined
   const page: Row[] = []
   for (const tier of tiers) {
-    const tierConditions = [...conditions, ...tier.conditions]
-    const tierValues = [...values, ...tier.values]
+    const tierConditions = [...tier.conditions, ...conditions]
+    const tierValues = [...tier.values, ...values]
     if (cursor && !anchor) {
       const anchorWhere = [...tierConditions, 'type = ?', 'id = ?'].join(' AND ')
       anchor = db
-        .prepare(`SELECT name_key FROM records WHERE ${anchorWhere}`)
+        .prepare(`SELECT name_key FROM records r WHERE ${anchorWhere}`)
         .get(...tierValues, ...cursor)
       if (!anchor) {
         continue
@@ -784,9 +838,9 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
     const rows = db
       .prepare(`
       WITH page AS MATERIALIZED (
-        SELECT ${searchOrder} FROM records ${where} ORDER BY ${searchOrder} LIMIT ?
+        SELECT ${searchOrder} FROM records r ${where} ORDER BY ${searchOrder} LIMIT ?
       )
-      SELECT r.type, r.id, r.name, r.summary${rankFiltered ? ', r.source, r.locator' : ''}
+      SELECT r.type, r.id, r.name, r.summary${includeEvidence ? ', r.source, r.locator' : ''}
       FROM page p JOIN records r ON (r.type, r.id) = (p.type, p.id)
       ORDER BY p.name_key, p.type, p.id
     `)
@@ -799,11 +853,14 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
   if (cursor && !anchor) {
     throw new Error('Invalid cursor for this catalog')
   }
-  const records = page.slice(0, limit).map(rankFiltered ? compactRecord : recordSummary)
+  const records = page.slice(0, limit).map(includeEvidence ? compactRecord : recordSummary)
+  if (method === 'craft') {
+    attachCraftingSpells(db, records)
+  }
   const last = records.at(-1)
   const context = lookupCoverage(
     db,
-    { types, coverage: args.coverage },
+    { types: method ? ['item', ...sourceDomains[method]] : types, coverage: args.coverage },
     types ? undefined : new Set(records.map(({ type }) => type))
   )
   const suggestions =
@@ -1025,7 +1082,7 @@ export function relationships(
       r.type = CASE WHEN ${isOutgoing} THEN l.to_type ELSE l.from_type END AND
       r.id = CASE WHEN ${isOutgoing} THEN l.to_id ELSE l.from_id END
     )
-    LEFT JOIN records origin ON l.relation = 'reagent' AND l.source = 'dbc:Spell.dbc'
+    LEFT JOIN records origin ON (l.relation = 'creates-item' OR (l.relation = 'reagent' AND l.source = 'dbc:Spell.dbc'))
       AND l.from_type = 'spell' AND (origin.type, origin.id) = (l.from_type, l.from_id)
       AND origin.source = l.source
     WHERE ${predicate} AND l.link_id > $linkId

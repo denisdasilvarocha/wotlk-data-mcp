@@ -71,7 +71,34 @@ function counts({ domains, domainCounts, sources }) {
   return domains.length === 0 && domainCounts.loaded > 0 && domainCounts.missing > 0 && !sources
 }
 
+const craftedPlate = {
+  types: ['item'],
+  filters: {
+    quality: 4,
+    armorSubclass: 4,
+    inventoryType: 7,
+    minRequiredLevel: 80,
+    maxRequiredLevel: 80,
+    minItemLevel: 264,
+    maxItemLevel: 264,
+    acquisitionMethod: 'craft'
+  }
+}
+const blades = [
+  ['50798', '202239', '151165', 1, 0, '485', 161, 28046, 34240],
+  ['51905', '202238', '151167', 4, 2, '487', 163, 28058, 34264]
+]
+
 const probes = [
+  ['craftedPlateLegs', 'search', craftedPlate, checkCraftedPlate],
+  ['bronzeShoppingList', 'get_crafting_materials', { id: '2841', quantity: 15 }, checkBronze],
+  ['hoodTradeIn', 'get_item_sources', { id: '51158', method: 'vendor' }, checkVendorPrice],
+  ...blades.map((blade) => [
+    `bladeLoot${blade[0]}`,
+    'get_item_sources',
+    { id: blade[0], method: 'loot' },
+    (p) => checkBlade(p, blade)
+  ]),
   ['exact', 'search', { ...name, match: 'exact' }, shadowmourne],
   ['contains', 'search', name, shadowmourne],
   ['untyped', 'search', { query: name.query }, shadowmourne],
@@ -296,6 +323,7 @@ async function discover(client) {
   const schema = Object.fromEntries(tools.map((t) => [t.name, t.inputSchema.properties]))
   assert.deepEqual(Object.keys(schema).toSorted(), [
     'get_coverage',
+    'get_crafting_materials',
     'get_item_sources',
     'get_record',
     'get_relationships',
@@ -304,6 +332,15 @@ async function discover(client) {
   ])
   assert.deepEqual(schema.search.match.enum.toSorted(), ['contains', 'exact', 'prefix'])
   assert.equal(schema.search.filters.properties.spellRank.type, 'integer')
+  assert.equal(schema.search.filters.properties.inventoryType.type, 'integer')
+  assert.deepEqual(schema.search.filters.properties.acquisitionMethod.enum.toSorted(), [
+    'craft',
+    'loot',
+    'quest',
+    'vendor'
+  ])
+  assert.equal(schema.get_crafting_materials.id.type, 'string')
+  assert.equal(schema.get_crafting_materials.quantity.type, 'integer')
   assert.deepEqual(schema.get_record.view.enum.toSorted(), ['compact', 'full'])
   assert.deepEqual(schema.get_relationships.view.enum.toSorted(), ['detail', 'summary'])
   assert.deepEqual(schema.get_relationships.direction.enum.toSorted(), [
@@ -351,8 +388,152 @@ async function checkPages(client, tool, args, field) {
   return expected[field]
 }
 
+function checkCraftedPlate({ records, nextCursor }) {
+  assert(!nextCursor)
+  const expected = [
+    ['49902', 'Puresteel Legplates', '70562', 47494],
+    ['49903', 'Legplates of Painful Death', '70565', 47497],
+    ['49904', 'Pillars of Might', '70567', 47499]
+  ]
+  assert.deepEqual(
+    records.map((r) => r.id).toSorted(),
+    expected.map(([id]) => id)
+  )
+  for (const [id, itemName, spellId, row] of expected) {
+    const r = records.find((record) => record.id === id)
+    assert.equal(r.name, itemName)
+    assert.equal(r.source, 'tdb:item_template')
+    assert.equal(r.locator, `item_template[entry=${id}]`)
+    assert.deepEqual(
+      r.craftingSpells.map((s) => [s.id, s.name, s.source, s.locator]),
+      [[spellId, itemName, 'dbc:Spell.dbc', `DBFilesClient/Spell.dbc#row=${row}`]]
+    )
+  }
+  return true
+}
+
+function checkBronze(plan) {
+  assert.equal(plan.status, 'complete')
+  assert.equal(plan.quantity, 15)
+  assert.deepEqual(
+    plan.shoppingList
+      .map((entry) => [entry.item.id, entry.quantity])
+      .toSorted(([a], [b]) => a.localeCompare(b)),
+    [
+      ['2770', 8],
+      ['2771', 8]
+    ]
+  )
+  assert.deepEqual(
+    Object.fromEntries(
+      plan.crafts.map((step) => [
+        step.spell.id,
+        [step.item.id, step.yieldPerCraft, step.casts, step.producedQuantity, step.spell.locator]
+      ])
+    ),
+    {
+      2657: ['2840', 1, 8, 8, 'DBFilesClient/Spell.dbc#row=683'],
+      2659: ['2841', 2, 8, 16, 'DBFilesClient/Spell.dbc#row=685'],
+      3304: ['3576', 1, 8, 8, 'DBFilesClient/Spell.dbc#row=900']
+    }
+  )
+  return true
+}
+
+async function checkMaterialGaps(client) {
+  const tool = 'get_crafting_materials'
+  const alternate = await readPage(client, tool, { id: '36860' })
+  assert.equal(alternate.status, 'incomplete')
+  const choice = alternate.issues.find(
+    (i) => i.itemId === '36860' && i.code === 'alternate-recipes'
+  )
+  // 49244 is an on-use item conversion, not a profession recipe.
+  assert.deepEqual(choice?.spells.map((s) => s.id).toSorted(), ['53773', '53784'])
+  assert.deepEqual(alternate.shoppingList, [])
+  await Promise.all(
+    [
+      ['2770', 'unknown'],
+      ['0', 'missing-entity']
+    ].map(async ([id, status]) => {
+      const p = await readPage(client, tool, { id })
+      assert.equal(p.item.id, id)
+      assert.equal(p.status, status)
+      assert.deepEqual(p.shoppingList, [])
+      assert.deepEqual(p.crafts, [])
+    })
+  )
+}
+
+function checkBlade(p, [id, object, spawn, mask, mode, dbcId, row, lootTable, pool]) {
+  assert.equal(p.status, 'known')
+  assert.equal(p.item.name, "Ramaladni's Blade of Culling")
+  assert.deepEqual(
+    p.sources.map((s) => [s.owner.type, s.owner.id, s.owner.name]),
+    [['game-object', object, "Deathbringer's Cache"]]
+  )
+  const [s] = p.sources
+  assert.deepEqual(
+    s.path.map((entry) => entry.locator),
+    [
+      `gameobject_loot_template[Entry=${lootTable},Item=1]`,
+      `reference_loot_template[Entry=${pool},Item=${id}]`
+    ]
+  )
+  assert.equal(s.objectSpawns.status, 'known')
+  assert.deepEqual(
+    s.objectSpawns.spawns.map((r) => [r.id, r.mapId, r.spawnMask, r.locator]),
+    [[spawn, '631', mask, `gameobject[guid=${spawn}]`]]
+  )
+  const [{ modes }] = s.objectSpawns.spawns
+  assert.deepEqual(
+    modes.map((m) => m.difficulty),
+    [mode]
+  )
+  assert.deepEqual(
+    modes[0].records.map((r) => [r.id, r.maxPlayers, r.source, r.locator]),
+    [[dbcId, 10, 'dbc:MapDifficulty.dbc', `DBFilesClient/MapDifficulty.dbc#row=${row}`]]
+  )
+  return true
+}
+
+async function checkTransportChest(client) {
+  // The Gunship Armory spawns on transport maps, not on map 631.
+  const transport = await readPage(client, 'get_item_sources', { id: '50345', method: 'loot' })
+  const spawns = transport.sources.flatMap((s) => s.objectSpawns.spawns)
+  assert.deepEqual(spawns.map((s) => s.mapId).toSorted(), ['672', '673'])
+  for (const s of spawns) {
+    assert.equal(s.spawnMask, 4)
+    assert.deepEqual(s.modes, [{ difficulty: 2, records: [] }])
+  }
+}
+
+function checkVendorPrice(p) {
+  assert.equal(p.item.name, 'Sanctified Bloodmage Hood')
+  const seller = p.sources.find((s) => s.owner.id === '35496')
+  assert.equal(seller?.owner.name, 'Rueben Lauren')
+  assert.equal(seller.ownerEvidence.locator, 'npc_vendor[entry=35496,item=51158,ExtendedCost=2748]')
+  const { moneyCopper, extendedCostId, extendedCost } = seller.price
+  assert.deepEqual([moneyCopper, extendedCostId, extendedCost.id], [0, 2748, '2748'])
+  assert.equal(extendedCost.source, 'dbc:ItemExtendedCost.dbc')
+  assert.equal(extendedCost.locator, 'DBFilesClient/ItemExtendedCost.dbc#row=732')
+  assert.deepEqual([extendedCost.honorPoints, extendedCost.arenaPoints], [0, 0])
+  assert.deepEqual(
+    extendedCost.items
+      .map((i) => [i.id, i.name, i.count, i.evidence.locator])
+      .toSorted(([a], [b]) => a.localeCompare(b)),
+    [
+      ['50276', 'Bloodmage Hood', 1, 'item_template[entry=50276]'],
+      ['52025', "Vanquisher's Mark of Sanctification", 1, 'item_template[entry=52025]']
+    ]
+  )
+  return true
+}
+
 export async function evaluateCatalog(client, rounds = 1, warmups = 0) {
   await discover(client)
+  await checkPages(client, 'search', craftedPlate, 'records')
+  await checkMaterialGaps(client)
+  await checkTransportChest(client)
   await Promise.all(
     [
       ['get_record', item, { view: 'compact' }],
