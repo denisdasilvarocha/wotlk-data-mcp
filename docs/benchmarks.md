@@ -12,13 +12,13 @@ node scripts/evaluate-catalog.mjs
 node scripts/benchmark.mjs --check
 ```
 
-Pass an optional built CLI path to verify, evaluate or benchmark an installed package. These scripts use MCP stdio. The evaluator checks discovery, pagination, evidence and tool results. It reports response bytes and latency after two warmup passes and ten measured passes. The benchmark reports machine details, row counts, source revisions and timing distributions.
+Pass an optional built CLI path to verify, evaluate or benchmark an installed package. Verification and evaluation require MCP `2026-07-28` over stdio. The evaluator checks discovery, pagination, evidence and tool results. It reports response bytes and latency after two warmup passes and ten measured passes. The benchmark reports machine details, row counts, source revisions and timing distributions.
 
 Run `vp run test:packed` to build, pack, install and exercise the npm tarball in isolation. `npm publish` runs this check before publishing.
 
 To compare name search across two builds, run `node scripts/benchmark-name-search.mjs OLD_CLI UPDATED_CLI dist/catalog.sqlite`. Keep each executable with its matching JavaScript chunks. Both processes use the same database. The script checks result IDs, cursor behavior, missing names and duplicate names, then reports round-trip samples and response sizes for typed, untyped and exact searches.
 
-The benchmark uses seven fresh server processes. Startup includes spawn, initialization, tool discovery and a full item lookup. OS file caches stay enabled. Each process cycles through the workloads for 20 warmup rounds and 50 measured rounds. A failed result check ends the run.
+The benchmark uses seven fresh server processes and the legacy stdio handshake to keep startup comparable with older builds. Startup includes spawn, initialization, tool discovery and a full item lookup. OS file caches stay enabled. Each process cycles through the workloads for 20 warmup rounds and 50 measured rounds. A failed result check ends the run.
 
 | Workload | Request |
 | --- | --- |

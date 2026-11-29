@@ -6,41 +6,33 @@ import { coverage, detail, relationships, search } from './query.ts'
 import { rewardFacts } from './rewards.ts'
 import { itemSources, trainerSpells } from './services.ts'
 import { verifyCatalog } from './storage.ts'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { McpServer } from '@modelcontextprotocol/server'
+import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import type { CallToolResult } from '@modelcontextprotocol/server'
 
 const recordKey = {
-  type: z
-    .string()
-    .min(1)
-    .describe(
-      'Catalog type, e.g. npc, game-object, item, quest or spell. Use get_coverage with coverage="full" for the type list.'
-    ),
-  id: z.string().min(1).describe('Source ID as a string, e.g. "783". Supply the type separately.')
+  type: z.string().min(1).describe('Record type, e.g. item, npc, quest, spell or lua-function'),
+  id: z.string().min(1).describe('Source ID as a string')
 }
 
 const page = {
   limit: z.number().int().min(1).max(100).optional().describe('Page size, default 20'),
-  cursor: z.string().min(1).optional().describe('Next cursor from the same query')
+  cursor: z.string().min(1).optional().describe('nextCursor with unchanged filters')
 }
 
-const types = z.array(recordKey.type).min(1).optional().describe('Restrict to these record types')
-const coverageMode = z
-  .enum(['compact', 'full'])
-  .optional()
-  .describe('Compact gives statuses or counts. Full includes source gaps.')
+const types = z.array(recordKey.type).min(1).optional()
+const coverageMode = z.enum(['compact', 'full']).optional()
 const nonnegativeInteger = z.number().int().nonnegative().optional()
-const readOnly = { readOnlyHint: true, openWorldHint: false }
+const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
 
 function toolResult(data: object): CallToolResult {
-  return { structuredContent: { ...data }, content: [{ type: 'text', text: JSON.stringify(data) }] }
+  return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }] }
 }
 
-export async function serve(path: string): Promise<void> {
+export function serve(path: string): void {
   const db = new DatabaseSync(path, { readOnly: true })
   try {
     verifyCatalog(db)
@@ -51,11 +43,20 @@ export async function serve(path: string): Promise<void> {
       { cause }
     )
   }
+  process.once('exit', () => db.close())
+  serveStdio(() => createServer(db), {
+    onerror(error): void {
+      process.stderr.write(`${error.message}\n`)
+    }
+  })
+}
+
+function createServer(db: DatabaseSync): McpServer {
   const server = new McpServer(
     { name: packageInfo.name, version: packageInfo.version },
     {
       instructions:
-        'Offline Wrath 3.3.5a, build 12340. For a known ID use get_record with its type and string ID. Lua function and event names are IDs; use view="full" for their documentation. For a whole name use search with types and match="exact". Check same-name ranks, hands, factions and difficulties. Discover relation names with get_relationships view="summary" before filtering. No match does not prove absence. Cite source and locator; a record ID is not a DBC row number. Follow nextCursor with the original filters.'
+        'Offline Wrath 3.3.5a build 12340. Use typed exact search for whole names. For Lua, use get_record with type="lua-function" or "lua-event", the symbol as id, and view="full". Scope get_coverage with types. Check same-name ranks, hands, factions and difficulties. Unknown is not absence. Cite source and locator, not a DBC ID as its row.'
     }
   )
 
@@ -63,7 +64,7 @@ export async function serve(path: string): Promise<void> {
     'search',
     {
       description:
-        'Find names and IDs, or list items by slot and acquisition method without a name. Use typed exact match for whole names. Craft-filtered items include their creating spells. Spell names may have NPC variants; use spellRank and check the rank label.',
+        'Find names, symbols or IDs. Gear filters include acquisition method; craft results include creating spells. Use spellRank to filter spell ranks.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         query: z.string().optional().describe('English name, documented symbol, or source ID'),
@@ -87,15 +88,14 @@ export async function serve(path: string): Promise<void> {
         ...page
       })
     },
-    (args): CallToolResult =>
-      toolResult(search(db, { ...args, coverage: args.coverage ?? 'compact' }))
+    (args): CallToolResult => toolResult(search(db, args))
   )
 
   server.registerTool(
     'get_record',
     {
       description:
-        'Read a typed ID. Compact returns name, summary, source and locator. Full adds raw fields, revision and gameplay facts such as reputation, spawn locations and spell durations.',
+        'Read a typed ID. Compact gives summary and provenance. Full adds raw fields, source revision and gameplay facts.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         ...recordKey,
@@ -121,7 +121,7 @@ export async function serve(path: string): Promise<void> {
     'get_relationships',
     {
       description:
-        'Summary counts links by direction, relation and related type. Detail returns evidence. For NPC stock use outgoing sells; for quest givers and recipients use incoming starts and ends. A crafting spell has outgoing reagent links with item in record.name and quantity in detail.count.',
+        'Read links with evidence or discover relation names with summary. NPC stock: outgoing sells. Quest NPCs: incoming starts or ends. Recipe ingredients: outgoing reagent, with quantity in detail.count.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         ...recordKey,
@@ -142,7 +142,7 @@ export async function serve(path: string): Promise<void> {
     'get_coverage',
     {
       description:
-        'Count coverage by status, or pass types to check specific domains. Use full for the type list and gaps. includeSources returns a page of revisions, checksums and import status.',
+        'Count catalog domains or check specific types. Full lists types and gaps. includeSources enables paging through source revisions and import status.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         types,
@@ -158,7 +158,7 @@ export async function serve(path: string): Promise<void> {
     'get_item_sources',
     {
       description:
-        'Find item acquisition evidence. Use vendor for sellers, locations and costs; craft for creating spells; quest for rewards; loot for drops, chest spawns and difficulty evidence. Use all for every method. Label estimated coordinates. Unknown is not proof of absence.',
+        'Find item acquisition evidence. Use vendor for prices and seller locations, craft for creating spells, quest for rewards, loot for drops and difficulties, or all. Label estimated coordinates.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         id: recordKey.id.describe('Item ID as a string'),
@@ -176,7 +176,7 @@ export async function serve(path: string): Promise<void> {
     'get_crafting_materials',
     {
       description:
-        'Plan a finished item quantity using profession recipes. Returns steps, yields and a combined shopping list. An incomplete plan reports blockers, not guessed totals. Choose a recipe or buy an intermediate. For item-use conversions inspect get_item_sources instead.',
+        'Plan a finished item quantity with recipes, yields and a shopping list. An incomplete plan reports blockers. For item-use conversions, use get_item_sources.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         id: recordKey.id.describe('Finished item ID as a string, not a spell ID'),
@@ -195,7 +195,7 @@ export async function serve(path: string): Promise<void> {
     'get_trainer_spells',
     {
       description:
-        'List lessons for one NPC with spell IDs, ranks and evidence. Filter by spell name with query. An empty match leaves the lesson unknown; missing-entity means the NPC is absent from this catalog.',
+        'Find NPC trainer lessons with spell IDs, ranks and evidence. Filter by spell name. An empty match leaves the lesson unknown.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         id: recordKey.id.describe('NPC (creature) ID as a string'),
@@ -206,13 +206,5 @@ export async function serve(path: string): Promise<void> {
     (args): CallToolResult => toolResult(trainerSpells(db, args))
   )
 
-  Object.assign(server.server, {
-    onerror(error: Error): void {
-      process.stderr.write(`${error.message}\n`)
-    },
-    onclose(): void {
-      db.close()
-    }
-  })
-  await server.connect(new StdioServerTransport())
+  return server
 }

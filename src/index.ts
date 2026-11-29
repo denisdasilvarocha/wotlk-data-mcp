@@ -45,7 +45,7 @@ async function main(): Promise<void> {
   const { values } = parseArgs({ args, options: { db: { type: 'string' } } })
   const bundled = fileURLToPath(new URL('./catalog.sqlite', import.meta.url))
   const { serve } = await import('./server.ts')
-  await serve(values.db ?? process.env.WOTLK_DATA_DB ?? (existsSync(local) ? local : bundled))
+  serve(values.db ?? process.env.WOTLK_DATA_DB ?? (existsSync(local) ? local : bundled))
 }
 
 main().catch((error: unknown) => {

@@ -1,6 +1,7 @@
 import { evaluateCatalog } from '../scripts/evaluate-catalog.mjs'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { assertItemLookup, callTool } from '../scripts/verify-catalog.mjs'
+import { Client } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -45,13 +46,16 @@ try {
     : join(cwd, 'node_modules', '.bin', packageName)
   const offline = process.allowedNodeEnvironmentFlags.has('--allow-net')
   const nodeFlags = offline ? ['--permission', '--allow-fs-read=*'] : []
-  const transport = new StdioClientTransport({
+  const stdio = {
     command: process.execPath,
     args: [...nodeFlags, bin],
     cwd,
     env: { XDG_DATA_HOME: cwd }
-  })
-  const client = new Client({ name: 'packed-package-test', version: '1.0.0' })
+  }
+  const client = new Client(
+    { name: 'packed-package-test', version: '1.0.0' },
+    { versionNegotiation: { mode: { pin: '2026-07-28' } } }
+  )
   const protocolErrors = []
   Object.assign(client, {
     onerror(error) {
@@ -60,7 +64,8 @@ try {
   })
 
   try {
-    await client.connect(transport)
+    await client.connect(new StdioClientTransport(stdio))
+    assert.equal(client.getNegotiatedProtocolVersion(), '2026-07-28')
     const server = client.getServerVersion()
     assert.equal(server?.name, packageName)
     assert.equal(server?.version, metadata.version)
@@ -106,9 +111,25 @@ try {
   }
   assert.deepEqual(protocolErrors, [])
 
+  const legacy = new Client(
+    { name: 'packed-package-legacy-test', version: '1.0.0' },
+    { versionNegotiation: { mode: 'legacy' } }
+  )
+  try {
+    await legacy.connect(new StdioClientTransport(stdio))
+    assert.equal(legacy.getNegotiatedProtocolVersion(), '2025-11-25')
+    const { structuredContent } = await callTool(legacy, 'get_record', {
+      type: 'item',
+      id: '49623'
+    })
+    assertItemLookup(structuredContent)
+  } finally {
+    await legacy.close()
+  }
+
   const network = offline ? ' with network access denied' : ''
   process.stdout.write(
-    `Packed CLI passed initialization, tool discovery, and bundled gameplay and Lua lookups${network}.\n`
+    `Packed CLI passed modern and legacy stdio checks, tool discovery, and bundled gameplay and Lua lookups${network}.\n`
   )
 } finally {
   rmSync(cwd, { recursive: true, force: true })

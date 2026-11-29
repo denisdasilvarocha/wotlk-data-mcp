@@ -20,6 +20,8 @@ For an npm release, use `npx -y wotlk-data-mcp`. Installation needs network acce
 
 ## Configuration
 
+The server supports [MCP `2026-07-28`](https://modelcontextprotocol.io/specification/2026-07-28) over stdio. Older MCP clients can use their existing configuration.
+
 For a source checkout, replace `/absolute/path/to/dist/index.mjs` with the built file. Register the server with Codex or Claude Code:
 
 ```sh

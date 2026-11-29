@@ -154,7 +154,7 @@ const runs = Object.fromEntries(Object.keys(workloads).map((name) => [name, []])
 const scheduled = Object.entries(workloads)
 
 await repeat(trials, async () => {
-  const { client, connect } = connectCatalog(cli)
+  const { client, connect } = connectCatalog(cli, 'legacy')
   try {
     const start = performance.now()
     await connect()

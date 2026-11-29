@@ -1,5 +1,5 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { Client } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -12,8 +12,11 @@ export const filteredSearch = {
   limit: 20
 }
 
-export function connectCatalog(cli) {
-  const client = new Client({ name: 'wotlk-catalog-check', version: '1.0.0' })
+export function connectCatalog(cli, mode = { pin: '2026-07-28' }) {
+  const client = new Client(
+    { name: 'wotlk-catalog-check', version: '1.0.0' },
+    { versionNegotiation: { mode } }
+  )
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [cli ?? fileURLToPath(new URL('../dist/index.mjs', import.meta.url))],
