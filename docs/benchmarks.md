@@ -14,6 +14,8 @@ node scripts/benchmark.mjs --check
 
 Pass an optional path to a built CLI to use an installed npm package. Both scripts launch the CLI over MCP stdio. The benchmark prints machine details, row counts, source revisions, and measurements as JSON.
 
+To compare name search across two builds, run `node scripts/benchmark-name-search.mjs OLD_CLI UPDATED_CLI dist/catalog.sqlite`. Keep each executable with its matching JavaScript chunks. Both processes use the same database. The script checks result IDs, cursor behavior, missing names and duplicate names, then reports round-trip samples and response sizes for typed, untyped and exact searches.
+
 The benchmark uses seven new server processes. Cold startup includes spawn, MCP initialization, tool discovery, and the first successful lookup. OS file caches stay enabled. Each process completes 20 warmup requests per workload and then 50 measured requests per workload. The benchmark alternates the lookup and search requests and validates the results after each response. A failed request ends the run.
 
 | Workload | Request |

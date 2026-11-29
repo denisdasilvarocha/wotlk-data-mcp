@@ -115,7 +115,14 @@ async function verifyCatalog(cli) {
   try {
     await connect()
     const { tools } = await client.listTools()
-    for (const name of ['search', 'get_record', 'get_relationships', 'get_coverage']) {
+    for (const name of [
+      'search',
+      'get_record',
+      'get_relationships',
+      'get_coverage',
+      'get_item_sources',
+      'get_trainer_spells'
+    ]) {
       assert(
         tools.some((tool) => tool.name === name),
         `Tool missing: ${name}`

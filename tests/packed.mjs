@@ -63,11 +63,14 @@ try {
     const server = client.getServerVersion()
     assert.equal(server?.name, packageName)
     assert.equal(server?.version, metadata.version)
+    assert.match(client.getInstructions(), /match="exact"/u)
     const { tools } = await client.listTools()
     assert.deepEqual(tools.map(({ name }) => name).toSorted(), [
       'get_coverage',
+      'get_item_sources',
       'get_record',
       'get_relationships',
+      'get_trainer_spells',
       'search'
     ])
     const examples = [
@@ -84,6 +87,29 @@ try {
         assert.deepEqual(JSON.parse(lookup.content[0].text), lookup.structuredContent)
       })
     )
+    const stock = await client.callTool({
+      name: 'search',
+      arguments: { types: ['item'], query: 'Copper Bar', match: 'exact' }
+    })
+    assert.deepEqual(
+      stock.structuredContent?.records.map(({ id }) => id),
+      ['2840']
+    )
+    async function read(name, args) {
+      const result = await client.callTool({ name, arguments: args })
+      assert(!result.isError, JSON.stringify(result.content))
+      return result.structuredContent
+    }
+    const { sources } = await read('get_item_sources', { id: '40402' })
+    assert(sources.some(({ owner, baseNpc }) => owner.id === '30061' && baseNpc?.id === '15990'))
+    const { spells } = await read('get_trainer_spells', { id: '5513', query: 'Smelt Silver' })
+    assert(spells.some(({ spell }) => spell.id === '2658'))
+    const quest = await read('get_record', { type: 'quest', id: '12801' })
+    const [reward] = quest.record.gameplay.reputation.rewards
+    assert.deepEqual([reward.factionId, reward.ordinaryAmount], ['1098', 3900])
+    const set = await read('get_record', { type: 'itemset', id: '762' })
+    const { listedItemCount, wearableSlotCount } = set.record.gameplay.itemSet
+    assert.deepEqual([listedItemCount, wearableSlotCount], [8, 3])
     const invalidArgs = [{ filters: { unknown: true } }, { cursor: 'invalid' }]
     const invalidResults = await Promise.all(
       invalidArgs.map((args) => client.callTool({ name: 'search', arguments: args }))

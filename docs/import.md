@@ -1,14 +1,18 @@
 # Query the build 12340 catalog
 
-Ask the MCP client for `get_coverage` before a cross-domain lookup. Use `includeSources: true` for the input inventory. The manifest records each input's revision, checksum, build, import status, row count, and redistribution status.
+Use `get_record` when you know the type and ID. Use `get_coverage` to discover record types or check a missing input. Add `includeSources: true` for input revisions, checksums, build, import status and row counts.
 
 ## Search
 
-Use a typed identifier for details. Item 25 and spell 25 are different records. Search summaries include identifiers so two records with the same English name can be distinguished. Pass the returned cursor with the same search arguments to read another page.
+For a known English name, pass `types` and `match: "exact"` to `search`. Omit `match` for a partial name. An exact match can still return several ranks, difficulties or faction variants. Inspect their IDs. Pass `nextCursor` back as `cursor` with the same filters to read another page.
 
 | Question | Tool | Arguments |
 | --- | --- | --- |
 | Which build is installed? | `get_record` | `{"type":"build","id":"12340"}` |
+| Which items are named Warglaive of Azzinoth? | `search` | `{"types":["item"],"query":"Warglaive of Azzinoth","match":"exact"}` |
+| Which boss drops Last Laugh, and which difficulty owns the loot? | `get_item_sources` | `{"id":"40402"}` |
+| Does Gelman Stonehand teach Smelt Silver? | `get_trainer_spells` | `{"id":"5513","query":"Smelt Silver"}` |
+| How much reputation does The Light of Dawn award? | `get_record` | `{"type":"quest","id":"12801"}` |
 | What does GetItemInfo return? | `get_record` | `{"type":"lua-function","id":"GetItemInfo"}` |
 | Which epic plate items require level 78 through 80? | `search` | `{"types":["item"],"filters":{"quality":4,"armorSubclass":4,"minRequiredLevel":78,"maxRequiredLevel":80},"limit":10}` |
 | Which quests offer item 35279 as a choice? | `get_relationships` | `{"type":"item","id":"35279","direction":"incoming","relation":"choice-reward"}` |
@@ -19,6 +23,10 @@ Item level measures equipment strength. Required level is the character level ne
 Use `get_coverage` with `{"types":["item","spell"]}` to distinguish missing data from a search with zero matches. Use `includeSources` for each table’s status and checksum. A full source inventory can be large. Select types to narrow it.
 
 A relationship keeps the referenced type and ID even when its target is absent. A title can have no known awarding achievement. Missing acquisition links leave the source unknown.
+
+Use `npc` or its alias `creature` for a creature ID. For direct vendor stock, follow outgoing `sells` links. Quest givers and recipients link to the quest through incoming `starts` and `ends` links. Follow all pages before drawing conclusions about inventory or lessons.
+
+In `get_record`, inspect `record.gameplay` for calculated reputation, wearable set slots, achievement criteria, spawn positions and spell durations. Raw fields and source locators remain available. Compare base boss IDs with difficulty-specific loot owners, and wearable equipment slots with the alternative items for each slot.
 
 ## Client input
 
