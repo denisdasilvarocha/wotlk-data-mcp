@@ -16,7 +16,8 @@
   },
   "files": [
     "dist/*.mjs",
-    "dist/starter.sqlite",
+    "dist/catalog.sqlite",
+    "data/manifest.json",
     "docs/import.md",
     "docs/benchmarks.md",
     "NOTICE"

@@ -9,7 +9,7 @@ const usage = `wotlk-data-mcp [--db PATH]
 wotlk-data-mcp import [--lua DIR] [--world SQL] [--dbc DIR] [--offsets DIR] [--output PATH]
 
 Serve a read-only build 12340 reference over MCP stdio. The default is the local
-snapshot if present, otherwise the bundled starter. WOTLK_DATA_DB selects a database.
+snapshot if present, otherwise the bundled gameplay catalog. WOTLK_DATA_DB selects a database.
 Import rebuilds the entire snapshot from the supplied inputs. Include every source
 you want to keep. Restart connected MCP clients after replacing their snapshot.`
 
@@ -43,9 +43,9 @@ async function main(): Promise<void> {
     return
   }
   const { values } = parseArgs({ args, options: { db: { type: 'string' } } })
-  const starter = fileURLToPath(new URL('./starter.sqlite', import.meta.url))
+  const bundled = fileURLToPath(new URL('./catalog.sqlite', import.meta.url))
   const { serve } = await import('./server.ts')
-  await serve(values.db ?? process.env.WOTLK_DATA_DB ?? (existsSync(local) ? local : starter))
+  await serve(values.db ?? process.env.WOTLK_DATA_DB ?? (existsSync(local) ? local : bundled))
 }
 
 main().catch((error: unknown) => {

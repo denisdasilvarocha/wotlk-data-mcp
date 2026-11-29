@@ -2,11 +2,11 @@
 
 ## Reproduce
 
-[Import the local client, world, Lua, and offset inputs](../README.md#import), then run these commands from a source checkout. Set `WOTLK_DATA_DB` to an absolute path to the imported snapshot.
+Run these commands from a source checkout to benchmark the bundled snapshot.
 
 ```sh
 vp run build
-export WOTLK_DATA_DB=/path/to/12340.sqlite
+export WOTLK_DATA_DB="$PWD/dist/catalog.sqlite"
 node scripts/verify-catalog.mjs
 node scripts/benchmark.mjs
 node scripts/benchmark.mjs --check
@@ -25,7 +25,7 @@ The warm timers measure the MCP round trip and include SDK response parsing. Res
 
 ## Dataset
 
-The snapshot has 1,995,625 records across 345 types and 3,201,817 relationships. Its SQLite file is 2,608,656,384 bytes.
+The snapshot has 1,995,625 records across 345 types and 3,201,817 relationships. The bundled SQLite file is 2,608,693,248 bytes including its distribution metadata.
 
 | Input | Revision and coverage |
 | --- | --- |
@@ -54,5 +54,7 @@ The first run's corresponding p95 values were 74.15 ms, 0.36 ms, and 8.67 ms. Th
 | --------------------- | -----------------: | -------------: |
 | Item detail           |              6,782 |          8,192 |
 | 20 filtered summaries |              8,222 |         12,288 |
+
+On November 29, the packaged snapshot passed the same budgets. Its item detail used 6,968 bytes with the updated source attribution.
 
 In a separate CPU profile, the server spent most samples in SQLite-backed search. SQLite used the item filter index and a temporary sort. The filter matched 1,301 of 38,607 items before pagination. CPU profiling was disabled for the reported runs.

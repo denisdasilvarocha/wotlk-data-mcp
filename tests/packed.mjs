@@ -31,18 +31,13 @@ try {
 
   const installed = join(cwd, 'node_modules', packageName)
   const metadata = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
-  const starter = new DatabaseSync(join(installed, 'dist', 'starter.sqlite'), { readOnly: true })
+  const manifest = JSON.parse(readFileSync(join(installed, 'data', 'manifest.json'), 'utf8'))
+  const db = new DatabaseSync(join(installed, 'dist', 'catalog.sqlite'), { readOnly: true })
   try {
-    const uncleared = starter
-      .prepare(`
-      SELECT COUNT(*) AS count FROM records r
-      LEFT JOIN sources s ON s.id = r.source
-      WHERE s.id IS NULL OR s.redistribution NOT LIKE 'cleared:%'
-    `)
-      .get()
-    assert.equal(uncleared.count, 0, 'The starter must contain only cleared records')
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM records').get().n, manifest.records)
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM links').get().n, manifest.relationships)
   } finally {
-    starter.close()
+    db.close()
   }
   const bin = windows
     ? join(installed, metadata.bin[packageName])
@@ -75,17 +70,20 @@ try {
       'get_relationships',
       'search'
     ])
-    const lookup = await client.callTool({
-      name: 'get_record',
-      arguments: { type: 'build', id: '12340' }
-    })
-    assert.ok(!lookup.isError, JSON.stringify(lookup.content))
-    const record = lookup.structuredContent?.record
-    assert.deepEqual(
-      [record?.type, record?.id, record?.name],
-      ['build', '12340', 'World of Warcraft 3.3.5a']
+    const examples = [
+      ['item', '49623', 'Shadowmourne'],
+      ['spell', '133', 'Fireball'],
+      ['lua-function', 'GetItemInfo', 'GetItemInfo']
+    ]
+    await Promise.all(
+      examples.map(async ([type, id, name]) => {
+        const lookup = await client.callTool({ name: 'get_record', arguments: { type, id } })
+        assert.ok(!lookup.isError, JSON.stringify(lookup.content))
+        const record = lookup.structuredContent?.record
+        assert.deepEqual([record?.type, record?.id, record?.name], [type, id, name])
+        assert.deepEqual(JSON.parse(lookup.content[0].text), lookup.structuredContent)
+      })
     )
-    assert.deepEqual(JSON.parse(lookup.content[0].text), lookup.structuredContent)
     const invalidArgs = [{ filters: { unknown: true } }, { cursor: 'invalid' }]
     const invalidResults = await Promise.all(
       invalidArgs.map((args) => client.callTool({ name: 'search', arguments: args }))
@@ -100,7 +98,7 @@ try {
 
   const network = offline ? ' with network access denied' : ''
   process.stdout.write(
-    `Packed CLI passed initialization, tool discovery, and starter lookup${network}.\n`
+    `Packed CLI passed initialization, tool discovery, and bundled gameplay and Lua lookups${network}.\n`
   )
 } finally {
   rmSync(cwd, { recursive: true, force: true })

@@ -2,17 +2,19 @@
 
 An offline MCP reference for addon authors and private-server developers working with World of Warcraft 3.3.5a, build 12340.
 
-The starter database identifies the client build. Import English client tables, the stock TrinityCore world dump, Lua API documentation, or the static offset catalog to answer gameplay and addon questions. Open a record to see its source and locator.
+The repository and npm tarball include the populated SQLite catalog. Query 1,995,625 gameplay, addon API, and static reference records and follow 3,201,817 relationships. Open a record to see its source and locator.
 
 ## Installation
 
-Use Node.js 24.12.0 or later. In a source checkout, run:
+Use Node.js 24.12.0 or later and allow 2.5 GiB for the database. From a Git checkout, run:
 
 ```sh
 vp install
 vp run build
 node dist/index.mjs --help
 ```
+
+The build reconstructs `dist/catalog.sqlite` from the checksummed snapshot in `data/`. No game client, source dump, or import command is needed.
 
 For an npm release, use `npx -y wotlk-data-mcp`. Installation needs network access. An installed copy answers queries offline.
 
@@ -39,11 +41,11 @@ For Oh My Pi, save the following in `.omp/mcp.json`:
 }
 ```
 
-Ask your client to call `get_record` with `{"type":"build","id":"12340"}`. The starter returns **World of Warcraft 3.3.5a**. Use `get_coverage` to see which sources your installation can query.
+Ask your client to call `get_record` with `{"type":"item","id":"49623"}`. The bundled catalog returns **Shadowmourne**. Use `get_coverage` to see which sources your installation can query.
 
 ## Import
 
-Use local inputs you have permission to use. A single command builds a new snapshot. Include every source you want in that snapshot.
+To replace the bundled data with a custom snapshot, use local inputs you have permission to use. A single command builds a new snapshot. Include every source you want in that snapshot.
 
 ```sh
 node dist/index.mjs import \
