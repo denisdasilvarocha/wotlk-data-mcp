@@ -72,6 +72,7 @@ const comparisons = [
   expectedCount,
   workloads: [
     { mode: 'Baseline', client: baseline, options: {} },
+    { mode: 'BaselineFull', client: baseline, options: { coverage: 'full' } },
     { mode: 'Updated', client: updated, options: {} },
     { mode: 'UpdatedFull', client: updated, options: { coverage: 'full' } },
     { mode: 'Exact', client: updated, options: { match: 'exact' } },
@@ -98,14 +99,16 @@ try {
   })
 
   for (const comparison of comparisons) {
-    const [legacy, current, full, exact, exactFull] = comparison.workloads.map(({ page }) => page)
+    const [legacy, legacyFull, current, full, exact, exactFull] = comparison.workloads.map(
+      ({ page }) => page
+    )
     assert.equal(legacy.records.length, comparison.expectedCount)
     assert.deepEqual(current.records, legacy.records)
     assert.equal(current.nextCursor, legacy.nextCursor)
-    assert.deepEqual(full, legacy)
+    assert.deepEqual(full, legacyFull)
     assert.deepEqual(exact.records, legacy.records.slice(0, 1))
     assert.deepEqual(exactFull.records, exact.records)
-    assert.deepEqual(exactFull.coverage, legacy.coverage)
+    assert.deepEqual(exactFull.coverage, legacyFull.coverage)
     assert.equal(exact.nextCursor, undefined)
     assert.equal(exactFull.nextCursor, undefined)
   }

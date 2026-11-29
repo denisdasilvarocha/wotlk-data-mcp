@@ -69,7 +69,7 @@ test('imports localized headers, packed keys and unresolved item set links', () 
     expect(search(db, { types: ['item-set'], query: 'Sample Set' }).records).toMatchObject([
       { type: 'item-set', id: '99', name: 'Sample Set' }
     ])
-    const itemSet = detail(db, { type: 'item-set', id: '99' })
+    const itemSet = detail(db, { type: 'item-set', id: '99', view: 'full' })
     expect(itemSet.source).toMatchObject({
       id: 'dbc:ItemSet.dbc',
       input: 'itemset.DBC',
@@ -77,11 +77,13 @@ test('imports localized headers, packed keys and unresolved item set links', () 
       rows: 1,
       status: 'loaded'
     })
-    expect(detail(db, { type: 'char-base-info', id: '1:8' }).record?.detail).toEqual({
+    expect(detail(db, { type: 'char-base-info', id: '1:8', view: 'full' }).record?.detail).toEqual({
       RaceID: 1,
       ClassID: 8
     })
-    expect(detail(db, { type: 'petition-type', id: '2' }).record?.detail).toMatchObject({
+    expect(
+      detail(db, { type: 'petition-type', id: '2', view: 'full' }).record?.detail
+    ).toMatchObject({
       unverified: { ID: 2 }
     })
     expect(relationships(db, { type: 'item-set', id: '99' }).links).toMatchObject([
@@ -93,7 +95,13 @@ test('imports localized headers, packed keys and unresolved item set links', () 
       { relation: 'required-skill', toType: 'skill-line', toId: '186', detail: { rank: 65 } },
       { relation: 'key-item', toType: 'item', toId: '313' }
     ])
-    expect(coverage(db, { includeSources: true }).sources).toContainEqual(
+    let page = coverage(db, { includeSources: true })
+    const sources = [...(page.sources ?? [])]
+    while (page.nextCursor) {
+      page = coverage(db, { includeSources: true, cursor: page.nextCursor })
+      sources.push(...(page.sources ?? []))
+    }
+    expect(sources).toContainEqual(
       expect.objectContaining({
         id: 'dbc:Uncatalogued.dbc',
         status: 'skipped',
@@ -114,33 +122,34 @@ test('keeps absent DBC dependencies distinct from loaded tables with zero result
     const spells = search(db, { types: ['spell'], query: 'Absent Spell' })
     expect(spells.records).toEqual([])
     expect(spells.coverage.status).toBe('loaded')
-    expect(coverage(db, { types: ['achievement', 'companion', 'holiday', 'pet'] }).domains).toEqual(
-      [
-        expect.objectContaining({
-          type: 'achievement',
-          status: 'missing',
-          missing: [expect.objectContaining({ id: 'dbc:Achievement.dbc' })]
-        }),
-        expect.objectContaining({
-          type: 'companion',
-          status: 'missing',
-          missing: [expect.objectContaining({ id: 'dbc:SummonProperties.dbc' })]
-        }),
-        expect.objectContaining({
-          type: 'holiday',
-          status: 'partial',
-          missing: [
-            expect.objectContaining({ id: 'dbc:HolidayDescriptions.dbc' }),
-            expect.objectContaining({ id: 'dbc:HolidayNames.dbc' })
-          ]
-        }),
-        expect.objectContaining({
-          type: 'pet',
-          status: 'partial',
-          missing: [expect.objectContaining({ id: 'dbc:SummonProperties.dbc' })]
-        })
-      ]
-    )
+    expect(
+      coverage(db, { types: ['achievement', 'companion', 'holiday', 'pet'], coverage: 'full' })
+        .domains
+    ).toEqual([
+      expect.objectContaining({
+        type: 'achievement',
+        status: 'missing',
+        missing: [expect.objectContaining({ id: 'dbc:Achievement.dbc' })]
+      }),
+      expect.objectContaining({
+        type: 'companion',
+        status: 'missing',
+        missing: [expect.objectContaining({ id: 'dbc:SummonProperties.dbc' })]
+      }),
+      expect.objectContaining({
+        type: 'holiday',
+        status: 'partial',
+        missing: [
+          expect.objectContaining({ id: 'dbc:HolidayDescriptions.dbc' }),
+          expect.objectContaining({ id: 'dbc:HolidayNames.dbc' })
+        ]
+      }),
+      expect.objectContaining({
+        type: 'pet',
+        status: 'partial',
+        missing: [expect.objectContaining({ id: 'dbc:SummonProperties.dbc' })]
+      })
+    ])
   })
 })
 
@@ -169,7 +178,7 @@ test('uses the build-12340 manifest and verifies WDBC input checksums', () => {
     expect(() => attemptImport(directory, db, writer)).toThrow('mismatched manifest SHA-256')
     writeFileSync(path, initial)
     importDbc(directory, writer)
-    expect(detail(db, { type: 'char-base-info', id: '1:8' }).source).toMatchObject({
+    expect(detail(db, { type: 'char-base-info', id: '1:8', view: 'full' }).source).toMatchObject({
       input: 'DBFilesClient/CharBaseInfo.dbc',
       revision: '3.3.5a build 12340 (enGB)',
       sha256

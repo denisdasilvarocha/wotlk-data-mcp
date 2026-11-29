@@ -49,7 +49,17 @@ describe('SQLite catalog queries', () => {
     writer.source(source('item', ['item'], { rows: 2 }))
     writer.source(source('npc', ['npc'], { rows: 1 }))
 
-    expect(detail(db, { type: 'npc', id: '7' })).toMatchObject({
+    const compact = detail(db, { type: 'npc', id: '7' })
+    expect(compact.record).toEqual({
+      type: 'npc',
+      id: '7',
+      name: 'Swordsmith',
+      source: 'npc',
+      locator: 'npc:7'
+    })
+    expect(compact).not.toHaveProperty('source')
+    expect(detail(db, { type: 'npc', id: '7', view: 'compact' })).toEqual(compact)
+    expect(detail(db, { type: 'npc', id: '7', view: 'full' })).toMatchObject({
       record: { name: 'Swordsmith', detail: { documented: true }, locator: 'npc:7' },
       source: { id: 'npc', revision: 'test-revision', build: 12340 }
     })
@@ -141,6 +151,37 @@ describe('SQLite catalog queries', () => {
     )
   })
 
+  it('restricts numeric spell rank to the client rank label and includes row provenance', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    add(writer, 'spell', '133', 'Fireball', { NameSubtext_lang: 'Rank 1' })
+    add(writer, 'spell', '143', 'Fireball', { NameSubtext_lang: 'Rank 2' })
+    add(writer, 'spell', '999', 'Fireball')
+    add(writer, 'item', '133', 'Fireball', { NameSubtext_lang: 'Rank 1' })
+    expect(
+      search(db, { query: 'Fireball', match: 'exact', filters: { spellRank: 1 } }).records
+    ).toEqual([
+      {
+        type: 'spell',
+        id: '133',
+        name: 'Fireball',
+        summary: { NameSubtext_lang: 'Rank 1' },
+        source: 'spell',
+        locator: 'spell:133'
+      }
+    ])
+    expect(
+      search(db, { query: 'Firball', filters: { spellRank: 2 } }).suggestions?.records
+    ).toEqual([{ type: 'spell', id: '143', name: 'Fireball' }])
+    expect(() => search(db, { filters: { spellRank: 0 } })).toThrow(/positive integer/)
+    expect(() => search(db, { filters: { spellRank: 1, quality: 3 } })).toThrow(
+      /cannot be combined/
+    )
+    expect(() => search(db, { types: ['item'], filters: { spellRank: 1 } })).toThrow(
+      /spell record type/
+    )
+  })
+
   it('paginates link context and can reverse links from an unavailable target', () => {
     using db = new DatabaseSync(':memory:')
     const writer = createWriter(db)
@@ -206,6 +247,56 @@ describe('SQLite catalog queries', () => {
       links: [],
       relationshipStatus: 'unknown'
     })
+    expect(relationships(db, { type: 'item', id: '4', view: 'summary' })).toMatchObject({
+      groups: [{ direction: 'incoming', relation: 'reward', relatedType: 'quest', count: 2 }],
+      recordAvailable: false,
+      relationshipStatus: 'known'
+    })
+    expect(relationships(db, { ...key, view: 'summary', direction: 'outgoing' }).groups).toEqual([
+      { direction: 'outgoing', relation: 'reward', relatedType: 'item', count: 2 }
+    ])
+    expect(relationships(db, { ...key, view: 'summary', relation: 'rewrad' })).toMatchObject({
+      groups: [],
+      recordAvailable: true,
+      relationshipStatus: 'unknown',
+      suggestions: { relation: ['reward'] }
+    })
+    expect(() => relationships(db, { ...key, view: 'summary', limit: 1 })).toThrow(/summary/i)
+    expect(() => relationships(db, { ...key, view: 'summary', cursor: first.nextCursor })).toThrow(
+      /summary/i
+    )
+  })
+
+  it('returns a reagent link locator from the originating spell even when the item is unavailable', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    writer.record({
+      type: 'spell',
+      id: '2330',
+      name: 'Minor Healing Potion',
+      source: 'dbc:Spell.dbc',
+      locator: 'Spell.dbc#2330'
+    })
+    writer.link({
+      fromType: 'spell',
+      fromId: '2330',
+      relation: 'reagent',
+      toType: 'item',
+      toId: '2447',
+      source: 'dbc:Spell.dbc',
+      detail: { count: 1 }
+    })
+    expect(relationships(db, { type: 'spell', id: '2330' }).links).toMatchObject([
+      {
+        locator: 'Spell.dbc#2330',
+        direction: 'outgoing',
+        targetAvailable: false,
+        detail: { count: 1 }
+      }
+    ])
+    expect(relationships(db, { type: 'item', id: '2447' }).links).toMatchObject([
+      { locator: 'Spell.dbc#2330', direction: 'incoming', record: { name: 'Minor Healing Potion' } }
+    ])
   })
 
   it('distinguishes empty loaded searches, missing inputs, and skipped inputs', () => {
@@ -225,7 +316,7 @@ describe('SQLite catalog queries', () => {
       records: [],
       coverage: { status: 'loaded', domains: [{ type: 'title', status: 'loaded' }] }
     })
-    expect(detail(db, { type: 'quest', id: '9' })).toMatchObject({
+    expect(detail(db, { type: 'quest', id: '9', coverage: 'full' })).toMatchObject({
       record: null,
       coverage: {
         status: 'missing',
@@ -233,7 +324,7 @@ describe('SQLite catalog queries', () => {
         domains: [{ type: 'quest', missing: [{ id: 'world', input: 'world' }] }]
       }
     })
-    expect(search(db, { types: ['spell', 'quest'] }).coverage).toMatchObject({
+    expect(search(db, { types: ['spell', 'quest'], coverage: 'full' }).coverage).toMatchObject({
       status: 'partial',
       domains: [
         { type: 'quest', status: 'missing' },
@@ -244,7 +335,7 @@ describe('SQLite catalog queries', () => {
         }
       ]
     })
-    expect(coverage(db).domains).toEqual([
+    expect(coverage(db, { coverage: 'full' }).domains).toEqual([
       { type: 'quest', status: 'missing' },
       { type: 'spell', status: 'partial' },
       { type: 'title', status: 'loaded' }
@@ -252,5 +343,56 @@ describe('SQLite catalog queries', () => {
     expect(coverage(db, { includeSources: true }).sources).toContainEqual(
       expect.objectContaining({ id: 'operational', types: [] })
     )
+  })
+
+  it('keyset-pages scoped source inventory with all original types and rejects foreign cursors', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    writer.source(source('z', ['item']))
+    writer.source(source('b', ['npc']))
+    writer.source(source('a', ['npc', 'item']))
+    writer.source(source('c', ['item'], { status: 'skipped', reason: 'Unverified' }))
+    const args = { types: ['Items'], includeSources: true, limit: 1 }
+    const first = coverage(db, args)
+    expect(first.sources).toEqual([source('a', ['item', 'npc'])])
+    expect(first.domains).toEqual([{ type: 'item', status: 'partial' }])
+    expect(first.nextCursor).toBeDefined()
+    writer.source(source('0', ['item']))
+    const second = coverage(db, { ...args, types: ['item'], cursor: first.nextCursor, limit: 2 })
+    expect(second.sources).toEqual([
+      source('c', ['item'], { status: 'skipped', reason: 'Unverified' }),
+      source('z', ['item'])
+    ])
+    expect(second.domains).toEqual([])
+    expect(second.domainCounts).toEqual({ loaded: 0, missing: 0, partial: 1 })
+    expect(second.nextCursor).toBeUndefined()
+    expect(() => coverage(db, { ...args, types: ['npc'], cursor: first.nextCursor })).toThrow(
+      /cursor/i
+    )
+    expect(() => coverage(db, { ...args, coverage: 'full', cursor: first.nextCursor })).toThrow(
+      /cursor/i
+    )
+    expect(() => coverage(db, { cursor: first.nextCursor })).toThrow(/includeSources/)
+    expect(() => coverage(db, { limit: 20 })).toThrow(/includeSources/)
+    expect(() => coverage(db, { ...args, limit: 101 })).toThrow(/limit/i)
+    using otherDb = new DatabaseSync(':memory:')
+    createWriter(otherDb).source(source('a', ['npc']))
+    expect(() => coverage(otherDb, { ...args, cursor: first.nextCursor })).toThrow(/cursor/i)
+  })
+
+  it('bounds unscoped inventories by default without losing source-only entries', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    for (let index = 20; index >= 0; index--) {
+      writer.source(source(String(index).padStart(2, '0'), []))
+    }
+    const first = coverage(db, { includeSources: true })
+    expect(first.sources).toHaveLength(20)
+    expect(first.sources?.at(-1)?.id).toBe('19')
+    expect(first.nextCursor).toBeDefined()
+    const last = coverage(db, { includeSources: true, cursor: first.nextCursor })
+    expect(last.sources).toEqual([source('20', [])])
+    expect(last.nextCursor).toBeUndefined()
+    expect(last.domains).toEqual([])
   })
 })

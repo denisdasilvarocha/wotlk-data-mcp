@@ -8,22 +8,31 @@ Run these commands from a source checkout to benchmark the bundled snapshot.
 vp run build
 export WOTLK_DATA_DB="$PWD/dist/catalog.sqlite"
 node scripts/verify-catalog.mjs
-node scripts/benchmark.mjs
+node scripts/evaluate-catalog.mjs
 node scripts/benchmark.mjs --check
 ```
 
-Pass an optional path to a built CLI to use an installed npm package. Both scripts launch the CLI over MCP stdio. The benchmark prints machine details, row counts, source revisions, and measurements as JSON.
+Pass an optional built CLI path to verify, evaluate or benchmark an installed package. These scripts use MCP stdio. The evaluator checks discovery, pagination, evidence and tool results. It reports response bytes and latency after two warmup passes and ten measured passes. The benchmark reports machine details, row counts, source revisions and timing distributions.
+
+Run `vp run test:packed` to build, pack, install and exercise the npm tarball in isolation. `npm publish` runs this check before publishing.
 
 To compare name search across two builds, run `node scripts/benchmark-name-search.mjs OLD_CLI UPDATED_CLI dist/catalog.sqlite`. Keep each executable with its matching JavaScript chunks. Both processes use the same database. The script checks result IDs, cursor behavior, missing names and duplicate names, then reports round-trip samples and response sizes for typed, untyped and exact searches.
 
-The benchmark uses seven new server processes. Cold startup includes spawn, MCP initialization, tool discovery, and the first successful lookup. OS file caches stay enabled. Each process completes 20 warmup requests per workload and then 50 measured requests per workload. The benchmark alternates the lookup and search requests and validates the results after each response. A failed request ends the run.
+The benchmark uses seven fresh server processes. Startup includes spawn, initialization, tool discovery and a full item lookup. OS file caches stay enabled. Each process cycles through the workloads for 20 warmup rounds and 50 measured rounds. A failed result check ends the run.
 
 | Workload | Request |
 | --- | --- |
-| Lookup | `get_record` for item `49623`, Shadowmourne |
+| Full lookup | `get_record` for item `49623`, Shadowmourne, with `view: "full"` |
+| Default compact lookup | `get_record` for the same ID without `view` |
 | Filtered search | `search` for epic plate items requiring character level 78 through 80, page limit 20 |
+| Untyped substring search | `search` for `Shadowmourne` with `match: "contains"` and no `types` |
+| Common material loot | `get_item_sources` for Frostweave Cloth, item `33470`, page limit 5 |
 
 The warm timers measure the MCP round trip and include SDK response parsing. Response sizes count the UTF-8 serialization of the tool result, including text and structured content. The JSON-RPC envelope is excluded. The default page size is 20 and the maximum is 100.
+
+`--check` also caps default compact lookup at 2 ms p95 and 1,024 result bytes, untyped contains at 150 ms p95 and the common-material loot page at 35 ms p95. The historical lookup and filtered-search budgets below still apply.
+
+To compare an FTS5 trigram index with the substring scan, run `node scripts/benchmark-substring.mjs` with the same `WOTLK_DATA_DB`. It reads every 32nd record in name order, builds an in-memory index and checks the ordered first page against the scan. It reports index bytes, build time and SQL latency for each query. It does not change the catalog or measure end-to-end MCP latency.
 
 ## Dataset
 
@@ -38,7 +47,7 @@ The snapshot has 1,995,625 records across 345 types and 3,201,817 relationships.
 | FrameXML | `9640af74c40affd56fd46d6815917f96fc5c9540`. Evidence for selected Lua claims. |
 | Offset catalog | Windows x86 build 12340 Markdown in this repository. |
 
-`get_coverage` with `includeSources: true` lists each input, its row count, and the reason for any skipped or absent table.
+`get_coverage` with `includeSources: true` returns a page of inputs, row counts and skip reasons. Follow `nextCursor` to read the complete inventory.
 
 ## Results and budgets
 
@@ -60,3 +69,23 @@ The first run's corresponding p95 values were 74.15 ms, 0.36 ms, and 8.67 ms. Th
 On November 29, the packaged snapshot passed the same budgets. Its item detail used 6,968 bytes with the updated source attribution.
 
 In a separate CPU profile, the server spent most samples in SQLite-backed search. SQLite used the item filter index and a temporary sort. The filter matched 1,301 of 38,607 items before pagination. CPU profiling was disabled for the reported runs.
+
+## Compact defaults and acquisition lookup
+
+Measured on November 29, 2026 with the bundled catalog, an Apple M5 Pro and Node.js 26.13.1. The rebuilt CLI passed the extended budgets. Startup p95 was 80.02 ms across seven fresh processes. Warm p95 values across 350 samples per workload were 0.40 ms for full lookup, 0.21 ms for default compact lookup, 9.11 ms for filtered search, 73.91 ms for untyped contains and 13.49 ms for the five-source Frostweave Cloth page.
+
+In a separate comparison, both builds queried the same database. Ten alternating warm requests per build returned the same ordered identities. Median untyped search was 72.64 ms before and 73.05 ms after. Median Frostweave Cloth lookup was 13.12 ms before and 13.03 ms after. The ranges overlapped for both workloads. The change reduces response size and lookup steps, not the cost of the underlying name scan.
+
+| Response text, `o200k_base` tokens        |         Previous build |              Rebuilt |
+| ----------------------------------------- | ---------------------: | -------------------: |
+| Shadowmourne, default view                |                  1,124 |                   86 |
+| Shadowmourne, explicit full view          |                  1,124 |                1,124 |
+| Default coverage overview                 |                  3,851 |                   60 |
+| Unscoped source inventory, first response | 70,617 for 456 sources | 2,800 for 20 sources |
+| Item-only source inventory                |                    185 |                  185 |
+
+The inventory comparison measures one response, not the cost of downloading all pages. Catalog acceptance checked the complete paginated ID list against SQLite.
+
+The same model answered one player question three times per build over stdio: who sells Recipe: Westfall Stew, where the seller is and whether the recipe drops. All six answers identified item 728, seller 340, the estimated Stormwind coordinates and the lack of recorded loot evidence. Median tool calls fell from five to four. Median tool-result text fell from 2,343 to 782 tokens, excluding discovery, prompts and answers. This is one workflow, not a general accuracy rate. The executable evaluator separately passed 37 scenarios with ten measured repetitions each.
+
+The substring prototype sampled 62,364 records across 279 types. Its trigram index added 6,483,968 bytes to the sample. Ten alternating warm trials agreed on ordered results. For `king's`, the scan and index medians were 2.067 ms and 0.158 ms. For `the`, they were 0.011 ms and 1.054 ms. The bundled catalog retains the scan; the index cost does not benefit every query.

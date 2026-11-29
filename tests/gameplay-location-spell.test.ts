@@ -81,10 +81,64 @@ describe('NPC gameplay locations', () => {
         { spawnId: '25', recordedZoneId: 12, zone: { id: 12 }, zoneBasis: 'spawn-zone' }
       ]
     })
-    const direct = detail(db, { type: 'npc-spawn', id: '25' }).record
+    const direct = detail(db, { type: 'npc-spawn', id: '25', view: 'full' }).record
     expect(direct && npcFacts(db, direct)).toMatchObject({
       spawnCount: 1,
       spawns: [{ spawnId: '25' }]
+    })
+  })
+
+  it('projects the Kendor spawn into Stormwind rather than treating the zone as recorded', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    dbc(writer, 'area', '1519', 'Stormwind City', { Flags: 2097464 })
+    dbc(writer, 'area', '12', 'Elwynn Forest', { Flags: 64 })
+    dbc(writer, 'world-map-area', '301', 'Stormwind', {
+      MapID: 0,
+      AreaID: 1519,
+      LocLeft: 1722.9166259765625,
+      LocRight: -14.583333015441895,
+      LocTop: -7995.8330078125,
+      LocBottom: -9154.166015625
+    })
+    dbc(writer, 'world-map-area', '30', 'Elwynn', {
+      MapID: 0,
+      AreaID: 12,
+      LocLeft: 1535.4166259765625,
+      LocRight: -1935.4166259765625,
+      LocTop: -7939.5830078125,
+      LocBottom: -10254.166015625
+    })
+    createWorldRowWriter(writer)('creature', {
+      guid: 79754,
+      id: 340,
+      map: 0,
+      zoneId: 0,
+      areaId: 0,
+      position_x: -8606.15,
+      position_y: 376.913,
+      position_z: 110.28
+    })
+
+    expect(npcFacts(db, { type: 'npc', id: '340' }, 1)).toMatchObject({
+      spawnCount: 1,
+      spawnLimit: 1,
+      spawns: [
+        {
+          spawnId: '79754',
+          locator: 'creature[guid=79754]',
+          zone: undefined,
+          zoneMapStatus: 'estimated-zone',
+          zoneMapInference: 'city-bound',
+          estimatedZoneMap: {
+            zoneId: 1519,
+            xPercent: 77.47,
+            yPercent: 52.69,
+            worldMapAreaId: '301'
+          },
+          otherZoneMaps: [{ zoneId: 12 }]
+        }
+      ]
     })
   })
 
@@ -212,6 +266,9 @@ describe('NPC gameplay locations', () => {
     const facts = npcFacts(db, record)
     expect(facts?.spawnCount).toBe(25)
     expect(facts?.spawns).toHaveLength(16)
+    const sample = npcFacts(db, record, 1)
+    expect(sample?.spawnCount).toBe(25)
+    expect(sample?.spawns).toEqual(facts?.spawns.slice(0, 1))
     expect(facts?.spawns[0]).toMatchObject({
       zone: undefined,
       zoneMapStatus: 'estimated-zone',
@@ -237,7 +294,7 @@ describe('NPC gameplay locations', () => {
       position_y: 800,
       position_z: 5
     })
-    const direct = detail(db, { type: 'npc-spawn', id: '100' }).record
+    const direct = detail(db, { type: 'npc-spawn', id: '100', view: 'full' }).record
     expect(direct && npcFacts(db, direct)?.spawns[0]).toMatchObject({
       area: { name: 'The Underbelly' },
       zone: { name: 'Dalaran' },

@@ -17,7 +17,7 @@ const recordKey = {
     .string()
     .min(1)
     .describe(
-      'Catalog type, e.g. npc (creature), game-object, item, quest, spell, achievement or item-set. Use get_coverage to list types.'
+      'Catalog type, e.g. npc, game-object, item, quest or spell. Use get_coverage with coverage="full" for the type list.'
     ),
   id: z.string().min(1).describe('Source ID as a string, e.g. "783". Supply the type separately.')
 }
@@ -31,9 +31,7 @@ const types = z.array(recordKey.type).min(1).optional().describe('Restrict to th
 const coverageMode = z
   .enum(['compact', 'full'])
   .optional()
-  .describe(
-    'Compact gives a short coverage summary. Full lists the applicable domains and source gaps.'
-  )
+  .describe('Compact gives statuses or counts. Full includes source gaps.')
 const nonnegativeInteger = z.number().int().nonnegative().optional()
 const readOnly = { readOnlyHint: true, openWorldHint: false }
 
@@ -56,7 +54,7 @@ export async function serve(path: string): Promise<void> {
     { name: packageInfo.name, version: packageInfo.version },
     {
       instructions:
-        'Offline reference for original Wrath 3.3.5a, build 12340. For a known ID call get_record with its type and string ID. For a full English name use search with types and match="exact". Same-name records can differ by rank, faction, hand or raid difficulty. Use get_item_sources for drops and chests, get_trainer_spells for lessons, and outgoing sells links for vendor stock. In get_record, gameplay contains derived values when available. Cite source and locator for disagreements. Continue with nextCursor and the original arguments for complete results. An unknown relationship leaves the question open.'
+        'Offline Wrath 3.3.5a, build 12340. For a known ID use get_record with its type and string ID. For a whole name use search with types and match="exact". Check same-name ranks, hands, factions and difficulties. Discover relation names with get_relationships view="summary" before filtering. Loaded coverage with no match does not prove absence. Cite source and locator. For complete results follow nextCursor with the original filters.'
     }
   )
 
@@ -64,15 +62,12 @@ export async function serve(path: string): Promise<void> {
     'search',
     {
       description:
-        'Search English names, symbols or source IDs. For a complete name pass its types and match="exact" for an indexed lookup. Default contains search also finds prefixes and substrings. Inspect all same-name hits for rank, faction or difficulty.',
+        'Find English names or source IDs. Use a type and exact match for whole names, prefix for name starts, contains for substrings. Spell results can include NPC variants; filter by spellRank and check summary.NameSubtext_lang. A miss can suggest names.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         query: z.string().optional().describe('English name, documented symbol, or source ID'),
         types,
-        match: z
-          .enum(['contains', 'exact'])
-          .optional()
-          .describe('Use exact for a known full name; contains for partial names (default).'),
+        match: z.enum(['contains', 'exact', 'prefix']).optional().describe('Default: contains.'),
         coverage: coverageMode,
         filters: z
           .strictObject({
@@ -82,6 +77,7 @@ export async function serve(path: string): Promise<void> {
             maxRequiredLevel: nonnegativeInteger,
             minItemLevel: nonnegativeInteger,
             maxItemLevel: nonnegativeInteger,
+            spellRank: z.int().positive().optional().describe('Numeric spell rank'),
             subsystem: z.string().min(1).optional().describe('Offset subsystem')
           })
           .optional(),
@@ -96,12 +92,19 @@ export async function serve(path: string): Promise<void> {
     'get_record',
     {
       description:
-        'Read a typed ID with raw fields, source revision and locator. Gameplay details include quest reputation, item-set pieces and equipment slots, achievement criteria, NPC spawn coordinates, or spell effect durations. Use type npc for a creature.',
+        'Read a typed ID. Compact returns name, summary, source and locator. Full adds raw fields, revision and gameplay facts such as reputation, spawn locations and spell durations.',
       annotations: readOnly,
-      inputSchema: z.strictObject({ ...recordKey, coverage: coverageMode })
+      inputSchema: z.strictObject({
+        ...recordKey,
+        view: z.enum(['compact', 'full']).optional().describe('Default: compact.'),
+        coverage: coverageMode
+      })
     },
     (args): CallToolResult => {
-      const data = detail(db, args)
+      if (args.view !== 'full') {
+        return toolResult(detail(db, { ...args, view: 'compact' }))
+      }
+      const data = detail(db, { ...args, view: 'full' })
       const { record } = data
       if (!record) {
         return toolResult(data)
@@ -115,18 +118,16 @@ export async function serve(path: string): Promise<void> {
     'get_relationships',
     {
       description:
-        'Read incoming or outgoing evidence links. For direct vendor stock use npc, outgoing, relation="sells". For quest endpoints inspect incoming links. Omit relation to discover links. Continue with nextCursor and the same filters. Empty links with unknown status do not establish absence.',
+        'Summary counts links by direction, relation and related type. Detail returns evidence. For NPC stock use outgoing sells; for quest givers and recipients use incoming starts and ends. A crafting spell has outgoing reagent links with item in record.name and quantity in detail.count.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         ...recordKey,
         direction: z.enum(['outgoing', 'incoming', 'both']).optional(),
-        relation: z
-          .string()
-          .min(1)
+        relation: z.string().min(1).optional().describe('Relation from the summary, e.g. sells.'),
+        view: z
+          .enum(['summary', 'detail'])
           .optional()
-          .describe(
-            'Catalog relation name, e.g. sells, choice-reward or difficulty-variant. Returned links give the direction and the related record.'
-          ),
+          .describe('Default: detail. Only detail accepts paging.'),
         coverage: coverageMode,
         ...page
       })
@@ -138,12 +139,13 @@ export async function serve(path: string): Promise<void> {
     'get_coverage',
     {
       description:
-        'List installed record types, missing inputs and partial coverage. Pass types to focus the inventory. Add includeSources for pinned revisions, checksums and import status. Check suggested spellings for an unrecognized type.',
+        'Count coverage by status, or pass types to check specific domains. Use full for the type list and gaps. includeSources returns a page of revisions, checksums and import status.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         types,
         coverage: coverageMode,
-        includeSources: z.boolean().optional()
+        includeSources: z.boolean().optional(),
+        ...page
       })
     },
     (args): CallToolResult => toolResult(coverage(db, args))
@@ -153,9 +155,16 @@ export async function serve(path: string): Promise<void> {
     'get_item_sources',
     {
       description:
-        'Trace an item through direct and referenced loot tables to its sources. Boss drops include the difficulty-specific owner and base NPC when linked. Chest sources identify the game object. Use get_relationships for other acquisition methods such as quest rewards or vendor stock.',
+        'Find how to obtain an item. Use all for every method, vendor for sellers and locations, craft for spells, quest for rewards, or loot for drops and chests. Status is known, unknown, or missing-entity. Label estimated map coordinates.',
       annotations: readOnly,
-      inputSchema: z.strictObject({ id: recordKey.id.describe('Item ID as a string'), ...page })
+      inputSchema: z.strictObject({
+        id: recordKey.id.describe('Item ID as a string'),
+        method: z
+          .enum(['loot', 'vendor', 'craft', 'quest', 'all'])
+          .optional()
+          .describe('Default: loot.'),
+        ...page
+      })
     },
     (args): CallToolResult => toolResult(itemSources(db, args))
   )
@@ -164,7 +173,7 @@ export async function serve(path: string): Promise<void> {
     'get_trainer_spells',
     {
       description:
-        'List the spells taught by one NPC from its trainer assignments and lessons. Supply query to filter by spell name. Results identify spell IDs, ranks and lesson evidence. Follow nextCursor for all ranks.',
+        'List lessons for one NPC with spell IDs, ranks and evidence. Filter by spell name with query. An empty match leaves the lesson unknown; missing-entity means the NPC is absent from this catalog.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         id: recordKey.id.describe('NPC (creature) ID as a string'),

@@ -20,12 +20,65 @@ const budgets = {
   coldP95Ms: 150,
   lookupP95Ms: 2,
   filteredSearchP95Ms: 16,
+  compactLookupP95Ms: 2,
+  untypedContainsP95Ms: 150,
+  clothLootP95Ms: 35,
+  compactLookupMaxBytes: 1_024,
   lookupMaxBytes: 8_192,
   filteredSearchMaxBytes: 12_288
 }
 const workloads = {
-  lookup: { tool: 'get_record', args: itemLookup, check: assertItemLookup },
-  filteredSearch: { tool: 'search', args: filteredSearch, check: assertFilteredSearch }
+  lookup: {
+    tool: 'get_record',
+    args: { ...itemLookup, view: 'full' },
+    check(result) {
+      assertItemLookup(result)
+      assert(result.record.detail)
+    }
+  },
+  filteredSearch: { tool: 'search', args: filteredSearch, check: assertFilteredSearch },
+  compactLookup: {
+    tool: 'get_record',
+    args: { type: itemLookup.type, id: itemLookup.id },
+    check(result) {
+      assertItemLookup(result)
+      assert(result.record.locator)
+      assert(!Object.hasOwn(result.record, 'detail'))
+    }
+  },
+  untypedContains: {
+    tool: 'search',
+    args: { query: 'Shadowmourne', match: 'contains' },
+    check({ records, nextCursor }) {
+      assert(
+        records.some((r) => r.type === 'item' && r.id === '49623' && r.name === 'Shadowmourne')
+      )
+      assert(
+        records.some((r) => r.type === 'spell' && r.name.toLowerCase().indexOf('shadowmourne') > 0)
+      )
+      assert(nextCursor)
+    }
+  },
+  clothLoot: {
+    tool: 'get_item_sources',
+    args: { id: '33470', limit: 5 },
+    check({ item, sources, nextCursor }) {
+      assert.equal(item.id, '33470')
+      assert.equal(item.name, 'Frostweave Cloth')
+      assert.deepEqual(
+        sources.map(({ owner }) => owner.id),
+        ['27232', '28027', '28138', '28189', '29974']
+      )
+      for (const { owner, path } of sources) {
+        assert.equal(owner.type, 'npc')
+        assert.deepEqual(
+          path.map(({ id }) => id),
+          [`creature_loot_template:${owner.id}:33470`]
+        )
+      }
+      assert(nextCursor)
+    }
+  }
 }
 
 async function measure(client, workload, start = performance.now()) {
@@ -97,8 +150,8 @@ const machine = {
   loadAverage: loadavg()
 }
 const cold = []
-const lookup = []
-const filtered = []
+const runs = Object.fromEntries(Object.keys(workloads).map((name) => [name, []]))
+const scheduled = Object.entries(workloads)
 
 await repeat(trials, async () => {
   const { client, connect } = connectCatalog(cli)
@@ -107,12 +160,11 @@ await repeat(trials, async () => {
     await connect()
     await client.listTools()
     cold.push(await measure(client, workloads.lookup, start))
-    await repeat(warmup + samples, async (index) => {
-      const lookupSample = await measure(client, workloads.lookup)
-      const filteredSample = await measure(client, workloads.filteredSearch)
-      if (index >= warmup) {
-        lookup.push(lookupSample)
-        filtered.push(filteredSample)
+    await repeat((warmup + samples) * scheduled.length, async (index) => {
+      const [name, workload] = scheduled[index % scheduled.length]
+      const sample = await measure(client, workload)
+      if (index >= warmup * scheduled.length) {
+        runs[name].push(sample)
       }
     })
   } finally {
@@ -120,12 +172,10 @@ await repeat(trials, async () => {
   }
 })
 
-const measurements = {
-  coldMs: stats(cold.map(({ ms }) => ms)),
-  lookupMs: stats(lookup.map(({ ms }) => ms)),
-  filteredSearchMs: stats(filtered.map(({ ms }) => ms)),
-  lookupBytes: stats(lookup.map(({ bytes }) => bytes)),
-  filteredSearchBytes: stats(filtered.map(({ bytes }) => bytes))
+const measurements = { coldMs: stats(cold.map(({ ms }) => ms)) }
+for (const [name, entries] of Object.entries(runs)) {
+  measurements[`${name}Ms`] = stats(entries.map(({ ms }) => ms))
+  measurements[`${name}Bytes`] = stats(entries.map(({ bytes }) => bytes))
 }
 console.log(JSON.stringify({ machine, dataset: inventory(database), measurements }, null, 2))
 if (values.check) {
@@ -133,6 +183,10 @@ if (values.check) {
     coldP95Ms: measurements.coldMs.p95,
     lookupP95Ms: measurements.lookupMs.p95,
     filteredSearchP95Ms: measurements.filteredSearchMs.p95,
+    compactLookupP95Ms: measurements.compactLookupMs.p95,
+    untypedContainsP95Ms: measurements.untypedContainsMs.p95,
+    clothLootP95Ms: measurements.clothLootMs.p95,
+    compactLookupMaxBytes: measurements.compactLookupBytes.max,
     lookupMaxBytes: measurements.lookupBytes.max,
     filteredSearchMaxBytes: measurements.filteredSearchBytes.max
   }

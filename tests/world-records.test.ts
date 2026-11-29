@@ -339,7 +339,8 @@ test('keeps loot restrictions and signed event spawn rules attached to their end
         { toType: 'condition', toId: '4:1570:3706:0:0:6:0:469:0:0:', targetAvailable: true }
       ])
       expect(
-        detail(db, { type: 'condition', id: '4:1570:3706:0:0:6:0:469:0:0:' }).record?.detail
+        detail(db, { type: 'condition', id: '4:1570:3706:0:0:6:0:469:0:0:', view: 'full' }).record
+          ?.detail
       ).toMatchObject({
         ConditionValue1: 469,
         ElseGroup: 0
@@ -422,7 +423,9 @@ test('keeps zone weather, creature resistances and object placement settings que
       expect(relationships(db, { type: 'area', id: '1', relation: 'weather' }).links).toMatchObject(
         [{ toType: 'zone-weather', toId: '1', targetAvailable: true }]
       )
-      expect(detail(db, { type: 'zone-weather', id: '1' }).record?.detail).toMatchObject({
+      expect(
+        detail(db, { type: 'zone-weather', id: '1', view: 'full' }).record?.detail
+      ).toMatchObject({
         spring_snow_chance: 25,
         summer_snow_chance: 15
       })
@@ -433,7 +436,7 @@ test('keeps zone weather, creature resistances and object placement settings que
         { toType: 'game-object-placement-settings', toId: '1', targetAvailable: true }
       ])
       expect(
-        detail(db, { type: 'game-object-placement-settings', id: '1' }).record?.detail
+        detail(db, { type: 'game-object-placement-settings', id: '1', view: 'full' }).record?.detail
       ).toMatchObject({
         parent_rotation2: 0.968148,
         parent_rotation3: -0.25038
@@ -441,7 +444,9 @@ test('keeps zone weather, creature resistances and object placement settings que
       expect(
         relationships(db, { type: 'npc', id: '40', relation: 'resistance' }).links
       ).toMatchObject([{ toType: 'npc-resistance', toId: '40:2', targetAvailable: true }])
-      expect(detail(db, { type: 'npc-resistance', id: '40:2' }).record?.detail).toMatchObject({
+      expect(
+        detail(db, { type: 'npc-resistance', id: '40:2', view: 'full' }).record?.detail
+      ).toMatchObject({
         School: 2,
         Resistance: 21,
         VerifiedBuild: 12340

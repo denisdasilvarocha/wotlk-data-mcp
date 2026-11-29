@@ -35,21 +35,23 @@ export interface SearchFilters {
   minItemLevel?: number
   maxItemLevel?: number
   subsystem?: string
+  spellRank?: number
 }
 
 export interface SearchArgs extends PageArgs, LookupArgs {
   query?: string
-  match?: 'contains' | 'exact'
+  match?: 'contains' | 'exact' | 'prefix'
   types?: string[]
   filters?: SearchFilters
 }
 
 export interface RelationshipArgs extends RecordKey, PageArgs, LookupArgs {
+  view?: 'detail' | 'summary'
   direction?: Direction | 'both'
   relation?: string
 }
 
-export interface CoverageArgs extends LookupArgs {
+export interface CoverageArgs extends LookupArgs, PageArgs {
   types?: string[]
   includeSources?: boolean
 }
@@ -70,6 +72,7 @@ export interface CoverageResult {
 
 interface QuerySuggestions {
   types?: Record<string, string[]>
+  records?: SuggestedRecord[]
   relation?: string[]
 }
 
@@ -82,8 +85,15 @@ interface QueryCoverage {
 export type SearchSummary = Pick<CatalogRecord, 'type' | 'id' | 'name' | 'summary'>
 
 export interface SearchResult extends QueryCoverage {
-  records: SearchSummary[]
+  records: (SearchSummary & Partial<Pick<CatalogRecord, 'source' | 'locator'>>)[]
   nextCursor?: string
+}
+
+type CompactRecord = Omit<CatalogRecord, 'detail'>
+type DetailArgs = RecordKey & LookupArgs & { view?: 'full' | 'compact' }
+
+interface CompactDetailResult extends QueryCoverage {
+  record: CompactRecord | null
 }
 
 export interface DetailResult extends QueryCoverage {
@@ -92,17 +102,25 @@ export interface DetailResult extends QueryCoverage {
 }
 
 export interface Relationship extends CatalogLink {
+  locator?: string
   direction: Direction
   record: SearchSummary | null
   fromAvailable: boolean
   targetAvailable: boolean
 }
 
-export interface RelationshipResult extends QueryCoverage {
-  links: Relationship[]
-  nextCursor?: string
+interface RelationshipContext extends QueryCoverage {
   recordAvailable: boolean
   relationshipStatus: 'known' | 'unknown'
+}
+
+export interface RelationshipResult extends RelationshipContext {
+  links: Relationship[]
+  nextCursor?: string
+}
+
+interface RelationshipSummary extends RelationshipContext {
+  groups: { direction: Direction; relation: string; relatedType: string; count: number }[]
 }
 
 const itemFilters: Record<string, string> = {
@@ -113,6 +131,15 @@ const itemFilters: Record<string, string> = {
   minItemLevel: 'item_level >= ?',
   maxItemLevel: 'item_level <= ?'
 }
+
+const filterTypes = new Map<string, string>([
+  ...Object.keys(itemFilters).map((key): [string, string] => [key, 'item']),
+  ['subsystem', 'offset'],
+  ['spellRank', 'spell']
+])
+const recordAliases = new Map<string, RecordKey>([['icc', { type: 'map', id: '631' }]])
+const apostrophes = /[‘’]/g
+const searchOrder = 'name_key, type, id'
 
 const typeAliases = new Map([
   ['achievements', 'achievement'],
@@ -343,8 +370,8 @@ function suggestTypes(
 
 function lookupCoverage(
   db: DatabaseSync,
-  { types, includeSources, coverage: mode = 'full' }: CoverageArgs,
-  listedTypes: Set<string> = new Set()
+  { types, coverage: mode = 'compact' }: Pick<CoverageArgs, 'types' | 'coverage'>,
+  listedTypes?: ReadonlySet<string>
 ): QueryCoverage {
   if (mode !== 'full' && mode !== 'compact') {
     throw new Error('coverage must be full or compact')
@@ -416,46 +443,32 @@ function lookupCoverage(
     }
   }
 
-  const entries = [...domains.values()].toSorted((left, right) =>
-    left.type.localeCompare(right.type, 'en')
-  )
+  const summarize = compact && (!types || listedTypes !== undefined)
+  const entries: DomainCoverage[] = []
   const domainCounts = { loaded: 0, partial: 0, missing: 0 }
-  for (const { status } of entries) {
-    domainCounts[status]++
+  let hasKnownGap = false
+  for (const entry of domains.values()) {
+    domainCounts[entry.status]++
+    if (entry.status !== 'loaded' && !unknown.has(entry.type)) {
+      hasKnownGap = true
+    }
+    if (!summarize || listedTypes?.has(entry.type)) {
+      entries.push(entry)
+    }
   }
+  entries.sort((left, right) => left.type.localeCompare(right.type, 'en'))
   const status =
-    entries.length > 0 && domainCounts.loaded === entries.length
+    domains.size > 0 && domainCounts.loaded === domains.size
       ? 'loaded'
       : domainCounts.loaded + domainCounts.partial > 0
         ? 'partial'
         : 'missing'
   const result: CoverageResult = { status, domains: entries }
-  if (compact && !types) {
-    result.domains = entries.filter(({ type }) => listedTypes.has(type))
+  if (summarize) {
     result.domainCounts = domainCounts
   }
-  if (
-    status !== 'loaded' &&
-    (!types || entries.some((entry) => entry.status !== 'loaded' && !unknown.has(entry.type)))
-  ) {
+  if (status !== 'loaded' && (!types || hasKnownGap)) {
     result.importCommand = importCommand
-  }
-  if (includeSources) {
-    const sources = db
-      .prepare(`
-      SELECT s.* FROM sources s
-      ${types ? `WHERE EXISTS (SELECT 1 FROM source_types st WHERE st.source = s.id AND st.type IN (${placeholders(types.length)}))` : ''}
-      ORDER BY s.id
-    `)
-      .all(...(types ?? []))
-      .map(sourceFromRow)
-    const byId = new Map(sources.map((source) => [source.id, source]))
-    for (const row of db
-      .prepare('SELECT source, type FROM source_types ORDER BY source, type')
-      .all()) {
-      byId.get(textColumn(row, 'source'))?.types.push(textColumn(row, 'type'))
-    }
-    result.sources = sources
   }
   const typeSuggestions = suggestTypes(db, unknown)
   return {
@@ -468,12 +481,59 @@ function lookupCoverage(
 export function coverage(
   db: DatabaseSync,
   args: CoverageArgs = {}
-): CoverageResult & Omit<QueryCoverage, 'coverage'> {
-  const { coverage: result, ...navigation } = lookupCoverage(db, {
-    ...args,
-    types: normalizeTypes(args.types)
-  })
-  return { ...result, ...navigation }
+): CoverageResult & Omit<QueryCoverage, 'coverage'> & { nextCursor?: string } {
+  const types = normalizeTypes(args.types)
+  const mode = args.coverage ?? 'compact'
+  if (!args.includeSources && (args.limit !== undefined || args.cursor !== undefined)) {
+    throw new Error('Source pagination requires includeSources')
+  }
+  const { coverage: result, ...navigation } = lookupCoverage(
+    db,
+    { types, coverage: mode },
+    args.cursor === undefined ? undefined : new Set<string>()
+  )
+  if (!args.includeSources) {
+    return { ...result, ...navigation }
+  }
+
+  const limit = pageSize(args.limit)
+  const scope = cursorScope(['coverage-sources', types, mode])
+  const after = args.cursor === undefined ? undefined : decodeCursor(args.cursor, scope, 1)[0]
+  const typePredicate = types
+    ? `EXISTS (SELECT 1 FROM source_types st WHERE st.source = s.id AND st.type IN (${placeholders(types.length)}))`
+    : '1'
+  if (
+    after !== undefined &&
+    !db
+      .prepare(`SELECT 1 FROM sources s WHERE s.id = ? AND ${typePredicate}`)
+      .get(after, ...(types ?? []))
+  ) {
+    throw new Error('Invalid cursor for this catalog')
+  }
+  const rows = db
+    .prepare(`
+    SELECT s.* FROM sources s WHERE ${after === undefined ? '' : 's.id > ? AND '}${typePredicate}
+    ORDER BY s.id LIMIT ?
+  `)
+    .all(...(after === undefined ? [] : [after]), ...(types ?? []), limit + 1)
+  const sources = rows.slice(0, limit).map(sourceFromRow)
+  if (sources.length) {
+    const byId = new Map(sources.map((source) => [source.id, source]))
+    for (const row of db
+      .prepare(`
+      SELECT source, type FROM source_types
+      WHERE source IN (${placeholders(sources.length)}) ORDER BY source, type
+    `)
+      .all(...byId.keys())) {
+      byId.get(textColumn(row, 'source'))?.types.push(textColumn(row, 'type'))
+    }
+  }
+  return {
+    ...result,
+    ...navigation,
+    sources,
+    ...(rows.length > limit && { nextCursor: encodeCursor(scope, sources[limit - 1].id) })
+  }
 }
 
 function configureFilters(
@@ -486,33 +546,36 @@ function configureFilters(
 } {
   const conditions: string[] = []
   const values: SQLInputValue[] = []
-  let filterType: 'item' | 'offset' | undefined
+  let filterType: string | undefined
   if (!isObject(filters)) {
     throw new Error('filters must be an object')
   }
   for (const key of Object.keys(filters).toSorted()) {
-    if (key !== 'subsystem' && !Object.hasOwn(itemFilters, key)) {
+    const type = filterTypes.get(key)
+    if (!type) {
       throw new Error(`Unsupported filter: ${key}`)
     }
     const value = filters[key]
     if (value === undefined) {
       continue
     }
+    if (filterType && filterType !== type) {
+      throw new Error('Item, subsystem, and spellRank filters cannot be combined')
+    }
+    filterType = type
     if (key === 'subsystem') {
-      if (filterType === 'item') {
-        throw new Error('subsystem cannot be combined with item filters')
-      }
-      filterType = 'offset'
       conditions.push('subsystem = ?')
       values.push(stringArg(value, key).toLowerCase())
+      continue
+    }
+    const min = key === 'spellRank' ? 1 : 0
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min) {
+      throw new Error(`${key} must be a ${min ? 'positive' : 'nonnegative'} integer`)
+    }
+    if (key === 'spellRank') {
+      conditions.push("json_extract(summary, '$.NameSubtext_lang') = ?")
+      values.push(`Rank ${value}`)
     } else {
-      if (filterType === 'offset') {
-        throw new Error('item filters cannot be combined with subsystem')
-      }
-      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-        throw new Error(`${key} must be a nonnegative integer`)
-      }
-      filterType = 'item'
       conditions.push(itemFilters[key])
       values.push(value)
     }
@@ -538,15 +601,144 @@ function configureFilters(
   return { types: filterType ? [filterType] : types, conditions, values }
 }
 
+interface SearchPredicate {
+  conditions: string[]
+  values: SQLInputValue[]
+}
+
+function searchTiers(
+  query: string,
+  match: SearchArgs['match'],
+  alias?: RecordKey
+): SearchPredicate[] {
+  if (!query) {
+    return [{ conditions: [], values: [] }]
+  }
+  if (/^[0-9]+$/.test(query)) {
+    return [{ conditions: ['id_key = ?'], values: [query] }]
+  }
+
+  const pattern = query.replaceAll(/[?*[]/g, '[$&]').replaceAll("'", "['‘’]")
+  const hasApostrophe = query.includes("'")
+  const exactName = hasApostrophe ? 'name_key GLOB ?' : 'name_key = ?'
+  const exactKey = hasApostrophe ? pattern : query
+  const prefix = `${pattern}*`
+  const aliasMatch = alias ? ' OR (type = ? AND id = ?)' : ''
+  const aliasValues = alias ? [alias.type, alias.id] : []
+  if (match === 'exact') {
+    return [{ conditions: [`(${exactName}${aliasMatch})`], values: [exactKey, ...aliasValues] }]
+  }
+  if (match === 'prefix') {
+    return [{ conditions: [`(name_key GLOB ?${aliasMatch})`], values: [prefix, ...aliasValues] }]
+  }
+
+  const idMatches = `SELECT type, id FROM records WHERE id_key ${hasApostrophe ? 'GLOB' : '='} ?`
+  const exactId = hasApostrophe ? `(type, id) IN (${idMatches})` : 'id_key = ?'
+  const exclusions = [
+    `(type, id) NOT IN (${idMatches})`,
+    ...(alias ? ['NOT (type = ? AND id = ?)'] : [])
+  ]
+  const substring = hasApostrophe
+    ? { conditions: ['name_key GLOB ?', 'name_key NOT GLOB ?'], values: [`?*${pattern}*`, prefix] }
+    : { conditions: ['instr(name_key, ?) > 1'], values: [query] }
+  return [
+    {
+      conditions: [`(${exactName} OR ${exactId}${aliasMatch})`],
+      values: [exactKey, exactKey, ...aliasValues]
+    },
+    {
+      conditions: ['name_key GLOB ?', `NOT (${exactName})`, ...exclusions],
+      values: [prefix, exactKey, exactKey, ...aliasValues]
+    },
+    {
+      conditions: [...substring.conditions, ...exclusions],
+      values: [...substring.values, exactKey, ...aliasValues]
+    }
+  ]
+}
+
+type SuggestedRecord = Pick<CatalogRecord, 'type' | 'id' | 'name'>
+
+function suggestRecords(
+  db: DatabaseSync,
+  query: string,
+  types: string[] | undefined,
+  filters: SearchPredicate
+): SuggestedRecord[] {
+  if (query.length < 4 || query.length > 64 || !/^[a-z]{3}/.test(query)) {
+    return []
+  }
+  const leadingType = types?.length === 1 ? types : []
+  const typeConstraint = leadingType.length ? 'type = ? AND' : ''
+  const where = filters.conditions.length ? `WHERE ${filters.conditions.join(' AND ')}` : ''
+  // Examine bounded index neighborhoods around the query and common early transpositions.
+  const statements = [
+    ['<', 'name_key DESC, type DESC, id DESC'],
+    ['>=', searchOrder]
+  ].map(([comparison, order]) =>
+    db.prepare(`
+      WITH candidates AS MATERIALIZED (
+        SELECT ${searchOrder} FROM records
+        WHERE ${typeConstraint} name_key GLOB ? AND name_key ${comparison} ?
+        ORDER BY ${order} LIMIT 32
+      )
+      SELECT r.type, r.id, r.name, c.name_key FROM candidates c JOIN records r USING (type, id)
+      ${where}
+    `)
+  )
+  const [first, second, third] = query
+  const pivots = new Set([
+    query,
+    `${second}${first}${query.slice(2)}`,
+    `${first}${third}${second}${query.slice(3)}`,
+    query.slice(1)
+  ])
+  const maxDistance = query.length < 8 ? 1 : 2
+  const candidates = new Map<string, SuggestedRecord & { distance: number }>()
+  for (const pivot of pivots) {
+    const prefix = `${pivot.slice(0, 2)}*`
+    for (const statement of statements) {
+      for (const row of statement.all(...leadingType, prefix, pivot, ...filters.values)) {
+        const key = textColumn(row, 'name_key').replaceAll(apostrophes, "'")
+        if (Math.abs(key.length - query.length) > maxDistance) {
+          continue
+        }
+        const distance = editDistance(query, key)
+        if (distance < 1 || distance > maxDistance) {
+          continue
+        }
+        const type = textColumn(row, 'type')
+        const id = textColumn(row, 'id')
+        candidates.set(JSON.stringify([type, id]), {
+          type,
+          id,
+          name: textColumn(row, 'name'),
+          distance
+        })
+      }
+    }
+  }
+  return [...candidates.values()]
+    .toSorted(
+      (a, b) =>
+        a.distance - b.distance ||
+        a.name.localeCompare(b.name, 'en') ||
+        a.type.localeCompare(b.type, 'en') ||
+        a.id.localeCompare(b.id, 'en')
+    )
+    .slice(0, 3)
+    .map(({ type, id, name }) => ({ type, id, name }))
+}
+
 export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
   const query =
     args.query === undefined || args.query === ''
       ? ''
-      : stringArg(args.query, 'query').trim().toLowerCase()
+      : stringArg(args.query, 'query').trim().toLowerCase().replaceAll(apostrophes, "'")
   const limit = pageSize(args.limit)
   const match = args.match ?? 'contains'
-  if (match !== 'contains' && match !== 'exact') {
-    throw new Error('match must be contains or exact')
+  if (match !== 'contains' && match !== 'exact' && match !== 'prefix') {
+    throw new Error('match must be contains, exact, or prefix')
   }
   const { types, conditions, values } = configureFilters(
     args.filters ?? {},
@@ -558,7 +750,7 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
     types,
     conditions,
     values,
-    ...(match === 'exact' ? [match] : [])
+    ...(match === 'contains' ? [] : [match])
   ])
   if (types?.length === 1) {
     conditions.push('type = ?')
@@ -567,60 +759,24 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
     conditions.push(`type IN (${placeholders(types.length)})`)
     values.push(...types)
   }
-  const numericId = /^[0-9]+$/.test(query)
-  const rankByMatch = query !== '' && !numericId && match === 'contains'
-  if (numericId) {
-    conditions.push('id_key = ?')
-    values.push(query)
-  } else if (query && match === 'exact') {
-    conditions.push('name_key = ?')
-    values.push(query)
-  }
-
+  const alias = recordAliases.get(query)
+  const tiers = searchTiers(query, match, alias && types?.includes(alias.type) ? alias : undefined)
+  const rankFiltered = args.filters?.spellRank !== undefined
   const cursor = args.cursor === undefined ? undefined : decodeCursor(args.cursor, scope, 2)
   let anchor: Row | undefined
-  if (cursor) {
-    const rank = rankByMatch
-      ? 'CASE WHEN name_key = ? OR id_key = ? THEN 0 WHEN instr(name_key, ?) = 1 THEN 1 ELSE 2 END'
-      : '0'
-    const anchorConditions = [...conditions, 'type = ?', 'id = ?']
-    const anchorValues = [...values, ...cursor]
-    if (rankByMatch) {
-      anchorConditions.push('(instr(name_key, ?) > 0 OR id_key = ?)')
-      anchorValues.push(query, query)
-    }
-    anchor = db
-      .prepare(
-        `SELECT name_key, ${rank} AS rank FROM records WHERE ${anchorConditions.join(' AND ')}`
-      )
-      .get(...(rankByMatch ? [query, query, query] : []), ...anchorValues)
-    if (!anchor) {
-      throw new Error('Invalid cursor for this catalog')
-    }
-  }
-
-  const prefix = `${query.replaceAll(/[?*[]/g, '[$&]')}*`
-  const excludeIds = '(type, id) NOT IN (SELECT type, id FROM records WHERE id_key = ?)'
-  const tiers = rankByMatch
-    ? [
-        { conditions: ['(name_key = ? OR id_key = ?)'], values: [query, query] },
-        {
-          conditions: ['name_key > ?', 'name_key GLOB ?', excludeIds],
-          values: [query, prefix, query]
-        },
-        { conditions: ['instr(name_key, ?) > 1', excludeIds], values: [query, query] }
-      ]
-    : [{ conditions: [], values: [] }]
-  const order = 'name_key, type, id'
   const page: Row[] = []
-  for (const [rank, tier] of tiers.entries()) {
-    if (anchor && rank < Number(anchor.rank)) {
-      continue
-    }
+  for (const tier of tiers) {
     const tierConditions = [...conditions, ...tier.conditions]
-    const tierValues: SQLInputValue[] = [...values, ...tier.values]
-    if (anchor && cursor && rank === anchor.rank) {
-      tierConditions.push(`(${order}) > (?, ?, ?)`)
+    const tierValues = [...values, ...tier.values]
+    if (cursor && !anchor) {
+      const anchorWhere = [...tierConditions, 'type = ?', 'id = ?'].join(' AND ')
+      anchor = db
+        .prepare(`SELECT name_key FROM records WHERE ${anchorWhere}`)
+        .get(...tierValues, ...cursor)
+      if (!anchor) {
+        continue
+      }
+      tierConditions.push(`(${searchOrder}) > (?, ?, ?)`)
       tierValues.push(anchor.name_key, ...cursor)
     }
     const where = tierConditions.length > 0 ? `WHERE ${tierConditions.join(' AND ')}` : ''
@@ -628,9 +784,9 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
     const rows = db
       .prepare(`
       WITH page AS MATERIALIZED (
-        SELECT ${order} FROM records ${where} ORDER BY ${order} LIMIT ?
+        SELECT ${searchOrder} FROM records ${where} ORDER BY ${searchOrder} LIMIT ?
       )
-      SELECT r.type, r.id, r.name, r.summary
+      SELECT r.type, r.id, r.name, r.summary${rankFiltered ? ', r.source, r.locator' : ''}
       FROM page p JOIN records r ON (r.type, r.id) = (p.type, p.id)
       ORDER BY p.name_key, p.type, p.id
     `)
@@ -640,28 +796,62 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
       break
     }
   }
-  const records = page.slice(0, limit).map(recordSummary)
+  if (cursor && !anchor) {
+    throw new Error('Invalid cursor for this catalog')
+  }
+  const records = page.slice(0, limit).map(rankFiltered ? compactRecord : recordSummary)
   const last = records.at(-1)
+  const context = lookupCoverage(
+    db,
+    { types, coverage: args.coverage },
+    types ? undefined : new Set(records.map(({ type }) => type))
+  )
+  const suggestions =
+    !cursor && !last ? suggestRecords(db, query, types, { conditions, values }) : []
   return {
     records,
     ...(last && page.length > limit ? { nextCursor: encodeCursor(scope, last.type, last.id) } : {}),
-    ...lookupCoverage(
-      db,
-      { types, coverage: args.coverage },
-      new Set(records.map(({ type }) => type))
-    )
+    ...context,
+    ...(suggestions.length > 0 && { suggestions: { ...context.suggestions, records: suggestions } })
   }
 }
 
-export function detail(db: DatabaseSync, args: RecordKey & LookupArgs): DetailResult {
+function compactRecord(row: Row): CompactRecord {
+  return {
+    ...recordSummary(row),
+    source: textColumn(row, 'source'),
+    locator: textColumn(row, 'locator')
+  }
+}
+
+export function detail(db: DatabaseSync, args: DetailArgs & { view: 'full' }): DetailResult
+export function detail(
+  db: DatabaseSync,
+  args: DetailArgs & { view?: 'compact' }
+): CompactDetailResult
+export function detail(db: DatabaseSync, args: DetailArgs): DetailResult | CompactDetailResult
+export function detail(db: DatabaseSync, args: DetailArgs): DetailResult | CompactDetailResult {
   const type = normalizeType(args.type)
   const id = stringArg(args.id, 'id', 1024)
+  const view = args.view ?? 'compact'
+  if (view === 'compact') {
+    const row = db
+      .prepare(
+        'SELECT type, id, name, summary, source, locator FROM records WHERE type = ? AND id = ?'
+      )
+      .get(type, id)
+    return {
+      record: row ? compactRecord(row) : null,
+      ...lookupCoverage(db, { types: [type], coverage: args.coverage })
+    }
+  }
+  if (view !== 'full') {
+    throw new Error('view must be full or compact')
+  }
   const row = db.prepare('SELECT * FROM records WHERE type = ? AND id = ?').get(type, id)
   const record = row
     ? {
-        ...recordSummary(row),
-        source: textColumn(row, 'source'),
-        locator: textColumn(row, 'locator'),
+        ...compactRecord(row),
         ...(row.detail === null ? {} : { detail: parseObject(row, 'detail') })
       }
     : null
@@ -676,11 +866,21 @@ export function detail(db: DatabaseSync, args: RecordKey & LookupArgs): DetailRe
   return {
     record,
     ...(source ? { source } : {}),
-    ...lookupCoverage(db, { types: [type], coverage: args.coverage })
+    ...lookupCoverage(db, { types: [type], coverage: args.coverage ?? 'full' })
   }
 }
 
-export function relationships(db: DatabaseSync, args: RelationshipArgs): RelationshipResult {
+interface RelationshipFilters extends RecordKey {
+  direction: Direction | 'both'
+  relation: string | undefined
+  endpoint: string
+  endpointBindings: { $type: string; $id: string }
+  isOutgoing: string
+  predicate: string
+  bindings: Record<string, string>
+}
+
+function relationshipFilters(args: RelationshipArgs): RelationshipFilters {
   const type = normalizeType(args.type)
   const id = stringArg(args.id, 'id', 1024)
   const direction = args.direction ?? 'both'
@@ -688,10 +888,6 @@ export function relationships(db: DatabaseSync, args: RelationshipArgs): Relatio
     throw new Error('direction must be outgoing, incoming, or both')
   }
   const relation = args.relation === undefined ? undefined : stringArg(args.relation, 'relation')
-  const limit = pageSize(args.limit)
-  const scope = cursorScope(['relationships', type, id, direction, relation])
-  const position = args.cursor === undefined ? undefined : decodeCursor(args.cursor, scope, 1)[0]
-  const linkId = position === undefined ? 0 : Number(position)
   const outgoing = 'l.from_type = $type AND l.from_id = $id'
   const incoming = 'l.to_type = $type AND l.to_id = $id'
   const isOutgoing =
@@ -708,6 +904,108 @@ export function relationships(db: DatabaseSync, args: RelationshipArgs): Relatio
     ...endpointBindings,
     ...(relation === undefined ? {} : { $relation: relation })
   }
+  return {
+    type,
+    id,
+    direction,
+    relation,
+    endpoint,
+    endpointBindings,
+    isOutgoing,
+    predicate,
+    bindings
+  }
+}
+
+function relationshipContext(
+  db: DatabaseSync,
+  filters: RelationshipFilters,
+  relatedTypes: string[],
+  coverageMode: CoverageMode,
+  firstPage: boolean
+): RelationshipContext {
+  const { type, id, relation, endpoint, endpointBindings } = filters
+  const context = lookupCoverage(db, {
+    types: [...new Set([type, ...relatedTypes])],
+    coverage: coverageMode
+  })
+  const suggestions =
+    relation !== undefined && relatedTypes.length === 0 && firstPage
+      ? similarTerms(
+          relation.toLowerCase().replaceAll(/[\s_]+/g, '-'),
+          db
+            .prepare(`SELECT DISTINCT l.relation FROM links l WHERE ${endpoint}`)
+            .all(endpointBindings)
+            .map((row) => textColumn(row, 'relation'))
+        )
+      : []
+  return {
+    recordAvailable:
+      db.prepare('SELECT 1 FROM records WHERE type = ? AND id = ?').get(type, id) !== undefined,
+    relationshipStatus: relatedTypes.length ? 'known' : 'unknown',
+    ...context,
+    ...(suggestions.length > 0 && {
+      suggestions: { ...context.suggestions, relation: suggestions }
+    })
+  }
+}
+
+export function relationships(
+  db: DatabaseSync,
+  args: RelationshipArgs & { view: 'summary' }
+): RelationshipSummary
+export function relationships(
+  db: DatabaseSync,
+  args: RelationshipArgs & { view?: 'detail' }
+): RelationshipResult
+export function relationships(
+  db: DatabaseSync,
+  args: RelationshipArgs
+): RelationshipSummary | RelationshipResult
+export function relationships(
+  db: DatabaseSync,
+  args: RelationshipArgs
+): RelationshipSummary | RelationshipResult {
+  const filters = relationshipFilters(args)
+  const { type, id, direction, relation, isOutgoing, predicate, bindings } = filters
+  const view = args.view ?? 'detail'
+  if (view === 'summary') {
+    if (args.limit !== undefined || args.cursor !== undefined) {
+      throw new Error('Summary view does not accept limit or cursor')
+    }
+    const groups: RelationshipSummary['groups'] = db
+      .prepare(`
+      SELECT ${isOutgoing} AS outgoing, l.relation,
+        CASE WHEN ${isOutgoing} THEN l.to_type ELSE l.from_type END AS related_type,
+        count(*) AS count
+      FROM links l WHERE ${predicate}
+      GROUP BY outgoing, l.relation, related_type ORDER BY outgoing, l.relation, related_type
+    `)
+      .all(bindings)
+      .map((row) => ({
+        direction: row.outgoing === 1 ? 'outgoing' : 'incoming',
+        relation: textColumn(row, 'relation'),
+        relatedType: textColumn(row, 'related_type'),
+        count: Number(row.count)
+      }))
+    return {
+      groups,
+      ...relationshipContext(
+        db,
+        filters,
+        groups.map(({ relatedType }) => relatedType),
+        args.coverage ?? 'compact',
+        true
+      )
+    }
+  }
+  if (view !== 'detail') {
+    throw new Error('view must be summary or detail')
+  }
+  const limit = pageSize(args.limit)
+  const scope = cursorScope(['relationships', type, id, direction, relation])
+  const position = args.cursor === undefined ? undefined : decodeCursor(args.cursor, scope, 1)[0]
+  const linkId = position === undefined ? 0 : Number(position)
   if (
     position !== undefined &&
     (!Number.isSafeInteger(linkId) ||
@@ -719,22 +1017,31 @@ export function relationships(db: DatabaseSync, args: RelationshipArgs): Relatio
   ) {
     throw new Error('Invalid cursor for this catalog')
   }
-  const recordAvailable =
-    db.prepare('SELECT 1 FROM records WHERE type = ? AND id = ?').get(type, id) !== undefined
   const rows = db
     .prepare(`
-    SELECT l.*, ${isOutgoing} AS outgoing, r.type, r.id, r.name, r.summary
+    SELECT l.*, ${isOutgoing} AS outgoing, r.type, r.id, r.name, r.summary, origin.locator
     FROM links l
     LEFT JOIN records r ON (
       r.type = CASE WHEN ${isOutgoing} THEN l.to_type ELSE l.from_type END AND
       r.id = CASE WHEN ${isOutgoing} THEN l.to_id ELSE l.from_id END
     )
+    LEFT JOIN records origin ON l.relation = 'reagent' AND l.source = 'dbc:Spell.dbc'
+      AND l.from_type = 'spell' AND (origin.type, origin.id) = (l.from_type, l.from_id)
+      AND origin.source = l.source
     WHERE ${predicate} AND l.link_id > $linkId
     ORDER BY l.link_id LIMIT $limit
   `)
     .all({ ...bindings, $linkId: linkId, $limit: limit + 1 })
+  const page = rows.slice(0, limit)
+  const context = relationshipContext(
+    db,
+    filters,
+    page.map((row) => textColumn(row, row.outgoing === 1 ? 'to_type' : 'from_type')),
+    args.coverage ?? 'full',
+    position === undefined
+  )
   const links: Relationship[] = []
-  for (const row of rows.slice(0, limit)) {
+  for (const row of page) {
     const fromQuery = row.outgoing === 1
     const record = row.type === null ? null : recordSummary(row)
     links.push({
@@ -744,38 +1051,18 @@ export function relationships(db: DatabaseSync, args: RelationshipArgs): Relatio
       toType: textColumn(row, 'to_type'),
       toId: textColumn(row, 'to_id'),
       source: textColumn(row, 'source'),
+      ...(typeof row.locator === 'string' && { locator: row.locator }),
       ...(row.detail === null ? {} : { detail: parseObject(row, 'detail') }),
       direction: fromQuery ? 'outgoing' : 'incoming',
       record,
-      fromAvailable: fromQuery ? recordAvailable : record !== null,
-      targetAvailable: fromQuery ? record !== null : recordAvailable
+      fromAvailable: fromQuery ? context.recordAvailable : record !== null,
+      targetAvailable: fromQuery ? record !== null : context.recordAvailable
     })
   }
-  const types = new Set([type])
-  for (const link of links) {
-    types.add(link.fromType)
-    types.add(link.toType)
-  }
-  const context = lookupCoverage(db, { types: [...types], coverage: args.coverage })
-  const relationSuggestions =
-    relation !== undefined && links.length === 0 && position === undefined
-      ? similarTerms(
-          relation.toLowerCase().replaceAll(/[\s_]+/g, '-'),
-          db
-            .prepare(`SELECT DISTINCT l.relation FROM links l WHERE ${endpoint}`)
-            .all(endpointBindings)
-            .map((row) => textColumn(row, 'relation'))
-        )
-      : []
   const last = rows[limit - 1]
   return {
     links,
     ...(rows.length > limit ? { nextCursor: encodeCursor(scope, String(last.link_id)) } : {}),
-    recordAvailable,
-    relationshipStatus: links.length > 0 ? 'known' : 'unknown',
-    ...context,
-    ...(relationSuggestions.length > 0 && {
-      suggestions: { ...context.suggestions, relation: relationSuggestions }
-    })
+    ...context
   }
 }

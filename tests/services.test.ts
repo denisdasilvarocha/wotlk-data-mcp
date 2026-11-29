@@ -43,6 +43,7 @@ test('resolves loot owners through shared references and a cycle', () => {
 
   const result = itemSources(db, { id: '55' })
   expect(result.item).toMatchObject({ id: '55', name: 'Old Compass' })
+  expect(result.status).toBe('known')
   expect(result.sources).toHaveLength(4)
   const [firstPath, secondPath] = result.sources.filter((source) => source.kind === 'creature-drop')
   expect(firstPath).toMatchObject({
@@ -85,7 +86,7 @@ test('resolves loot owners through shared references and a cycle', () => {
   ])
 
   const first = itemSources(db, { id: '55', limit: 1 })
-  const second = itemSources(db, { id: '55', limit: 2, cursor: first.nextCursor })
+  const second = itemSources(db, { id: '55', method: 'loot', limit: 2, cursor: first.nextCursor })
   const third = itemSources(db, { id: '55', limit: 1, cursor: second.nextCursor })
   expect(first.nextCursor).toBeDefined()
   expect(second.nextCursor).toBeDefined()
@@ -127,7 +128,151 @@ test('distinguishes other loot kinds and preserves unnamed owners', () => {
     name: null,
     evidence: null
   })
-  expect(itemSources(db, { id: '56' })).toMatchObject({ item: { name: null }, sources: [] })
+  expect(itemSources(db, { id: '55', method: 'craft' })).toMatchObject({
+    status: 'unknown',
+    sources: []
+  })
+  expect(itemSources(db, { id: '56' })).toMatchObject({
+    status: 'missing-entity',
+    item: { name: null },
+    sources: []
+  })
+})
+
+test('pages loot, sellers, crafting effects and quest rewards without losing their evidence', () => {
+  using db = new DatabaseSync(':memory:')
+  const writer = createWriter(db)
+  const write = createWorldRowWriter(writer)
+  write('item_template', { entry: 55, name: 'Old Compass' })
+  write('item_template', { entry: 56, name: 'Uncharted Compass' })
+  write('creature_template', { entry: 40, name: 'Keeper', lootid: 500 })
+  write('creature_loot_template', lootRow(500, 55))
+  write('npc_vendor', { entry: 40, item: 55, ExtendedCost: 3, maxcount: 2, incrtime: 120 })
+  write('npc_vendor', { entry: 41, item: 55, ExtendedCost: 0 })
+  writer.record({
+    type: 'world-map-area',
+    id: '7',
+    name: 'Haven',
+    source: 'dbc:WorldMapArea.dbc',
+    locator: 'WorldMapArea:7',
+    detail: { MapID: 0, AreaID: 12, LocLeft: 100, LocRight: 0, LocTop: 100, LocBottom: 0 }
+  })
+  for (const guid of [77, 78]) {
+    write('creature', { guid, id: 40, map: 0, position_x: 50, position_y: 25, position_z: 0 })
+  }
+  writer.record({
+    type: 'spell',
+    id: '90',
+    name: 'Craft Compass',
+    source: 'dbc:Spell.dbc',
+    locator: 'Spell:90'
+  })
+  writer.link({
+    fromType: 'spell',
+    fromId: '90',
+    relation: 'creates-item',
+    toType: 'item',
+    toId: '55',
+    source: 'dbc:Spell.dbc',
+    detail: { effectIndex: 1, effect: 24 }
+  })
+  write('quest_template', {
+    ID: 8,
+    LogTitle: 'Pick a Prize',
+    RewardChoiceItemID2: 55,
+    RewardChoiceItemQuantity2: 3,
+    RewardItem1: 55,
+    RewardAmount1: 2,
+    RequiredItemId1: 55,
+    RequiredItemCount1: 10
+  })
+
+  const all = itemSources(db, { id: '55', method: 'all' })
+  expect(all.status).toBe('known')
+  expect(all.sources.map((source) => [source.method, source.owner.id])).toEqual([
+    ['loot', '40'],
+    ['vendor', '40'],
+    ['vendor', '41'],
+    ['craft', '90'],
+    ['quest', '8'],
+    ['quest', '8']
+  ])
+  for (const method of ['loot', 'vendor', 'craft', 'quest'] as const) {
+    expect(itemSources(db, { id: '55', method }).sources).toEqual(
+      all.sources.filter((source) => source.method === method)
+    )
+  }
+  expect(all.sources[1]).toMatchObject({
+    relation: 'sells',
+    owner: { type: 'npc', name: 'Keeper' },
+    ownerEvidence: {
+      source: 'tdb:npc_vendor',
+      locator: 'npc_vendor[entry=40,item=55,ExtendedCost=3]'
+    },
+    detail: { maxCount: 2, restockSeconds: 120, extendedCostId: 3 },
+    location: {
+      spawnLimit: 1,
+      spawnCount: 2,
+      spawns: [
+        {
+          spawnId: '77',
+          source: 'tdb:creature',
+          locator: 'creature[guid=77]',
+          map: { id: 0 },
+          world: { x: 50, y: 25, z: 0 },
+          zoneMapStatus: 'estimated-zone',
+          estimatedZoneMap: {
+            zoneName: 'Haven',
+            xPercent: 75,
+            yPercent: 50,
+            locator: 'WorldMapArea:7'
+          }
+        }
+      ]
+    }
+  })
+  expect(all.sources[2]).toMatchObject({
+    owner: { type: 'npc', name: null, evidence: null },
+    location: { spawnCount: 0, spawns: [] }
+  })
+  expect(all.sources[3]).toMatchObject({
+    relation: 'creates-item',
+    owner: { type: 'spell', name: 'Craft Compass' },
+    ownerEvidence: { source: 'dbc:Spell.dbc', locator: 'Spell:90' },
+    detail: { effectIndex: 1, effect: 24 }
+  })
+  expect(all.sources.slice(4)).toMatchObject([
+    { relation: 'choice-reward', detail: { slot: 2, quantity: 3 } },
+    { relation: 'guaranteed-reward', detail: { slot: 1, quantity: 2 } }
+  ])
+  expect(all.sources[4].ownerEvidence).toEqual({
+    source: 'tdb:quest_template',
+    locator: 'quest_template[ID=8]'
+  })
+
+  const first = itemSources(db, { id: '55', method: 'all', limit: 1 })
+  const second = itemSources(db, { id: '55', method: 'all', limit: 3, cursor: first.nextCursor })
+  const third = itemSources(db, { id: '55', method: 'all', limit: 2, cursor: second.nextCursor })
+  expect([...first.sources, ...second.sources, ...third.sources]).toEqual(all.sources)
+  expect(third.nextCursor).toBeUndefined()
+  const vendors = itemSources(db, { id: '55', method: 'vendor', limit: 1 })
+  expect(
+    itemSources(db, { id: '55', method: 'vendor', cursor: vendors.nextCursor }).sources
+  ).toEqual([all.sources[2]])
+  expect(() => itemSources(db, { id: '55', method: 'all', cursor: vendors.nextCursor })).toThrow(
+    /cursor/i
+  )
+  expect(() => itemSources(db, { id: '55', method: 'craft', cursor: vendors.nextCursor })).toThrow(
+    /cursor/i
+  )
+  expect(() => itemSources(db, { id: '55', cursor: first.nextCursor })).toThrow(/cursor/i)
+  expect(() => itemSources(db, { id: '56', method: 'all', cursor: first.nextCursor })).toThrow(
+    /cursor/i
+  )
+  expect(itemSources(db, { id: '56', method: 'all' })).toMatchObject({
+    status: 'unknown',
+    sources: []
+  })
 })
 
 test('filters trainer lessons by learned spell, rank text, or cast spell', () => {
@@ -141,6 +286,23 @@ test('filters trainer lessons by learned spell, rank text, or cast spell', () =>
   write('trainer_spell', { TrainerId: 7, SpellId: 777, ReqSkillLine: 393, MoneyCost: 10 })
   write('trainer_spell', { TrainerId: 7, SpellId: 99 })
   write('trainer_spell', { TrainerId: 7, SpellId: 999 })
+  writer.link({
+    fromType: 'trainer',
+    fromId: '7',
+    relation: 'teaches',
+    toType: 'trainer-spell',
+    toId: '7:888',
+    source: 'lessons',
+    detail: { locator: 'lessons:8' }
+  })
+  writer.link({
+    fromType: 'trainer-spell',
+    fromId: '7:888',
+    relation: 'spell',
+    toType: 'spell',
+    toId: '888',
+    source: 'lessons'
+  })
   write('spell_ranks', { first_spell_id: 72, rank: 1, spell_id: 72 })
   write('spell_ranks', { first_spell_id: 99, rank: 2, spell_id: 99 })
   for (const [id, name, subtext] of [
@@ -171,6 +333,7 @@ test('filters trainer lessons by learned spell, rank text, or cast spell', () =>
 
   const first = trainerSpells(db, { id: '40', query: ' Skinning ', limit: 1 })
   expect(first).toMatchObject({
+    status: 'known',
     npc: { id: '40', name: 'Trainer' },
     spells: [
       {
@@ -218,5 +381,20 @@ test('filters trainer lessons by learned spell, rank text, or cast spell', () =>
   expect(trainerSpells(db, { id: '40', query: '999' }).spells).toMatchObject([
     { spell: { id: '999', name: null, evidence: null }, lesson: { id: '7:999' } }
   ])
-  expect(trainerSpells(db, { id: '41' }).spells).toEqual([])
+  expect(trainerSpells(db, { id: '40', query: '888' }).spells).toMatchObject([
+    {
+      spell: { id: '888', evidence: null },
+      lesson: { id: '7:888', source: 'lessons', locator: 'lessons:8', requirements: {} }
+    }
+  ])
+  expect(trainerSpells(db, { id: '40', query: 'Missing lesson' })).toMatchObject({
+    status: 'unknown',
+    spells: []
+  })
+  expect(trainerSpells(db, { id: '41' })).toMatchObject({ status: 'unknown', spells: [] })
+  expect(trainerSpells(db, { id: '41', query: 'Skinning' })).toMatchObject({
+    status: 'unknown',
+    spells: []
+  })
+  expect(trainerSpells(db, { id: '404' })).toMatchObject({ status: 'missing-entity', spells: [] })
 })

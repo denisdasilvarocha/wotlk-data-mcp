@@ -1,3 +1,4 @@
+import { npcFacts } from './gameplay-location.ts'
 import {
   coverage,
   cursorScope,
@@ -56,7 +57,36 @@ interface LootEntry extends Evidence {
   referenceId: string | null
 }
 
+const methods = ['loot', 'vendor', 'craft', 'quest'] as const
+type Method = (typeof methods)[number]
+type ItemSourcesArgs = PageArgs & { method?: Method | 'all' }
+type EvidenceStatus = 'known' | 'unknown' | 'missing-entity'
+
+const sourceDomains: Record<Method, string[]> = {
+  loot: ['loot-entry', 'loot-table'],
+  vendor: ['npc', 'vendor-stock', 'npc-spawn'],
+  craft: ['spell'],
+  quest: ['quest']
+}
+
+const directFilters = {
+  vendor: "from_type = 'npc' AND relation = 'sells'",
+  craft: "from_type = 'spell' AND relation = 'creates-item'",
+  quest: "from_type = 'quest' AND relation IN ('choice-reward', 'guaranteed-reward')"
+}
+
+interface DirectSource {
+  method: Exclude<Method, 'loot'>
+  kind: string
+  relation: string
+  owner: Entity
+  ownerEvidence: Evidence
+  detail: Record<string, unknown>
+  location?: ReturnType<typeof sellerLocation>
+}
+
 interface LootSource {
+  method: 'loot'
   kind: string
   owner: Entity
   ownerEvidence: Evidence
@@ -80,15 +110,17 @@ interface TrainerSpell {
   assignment: Evidence
 }
 
-export interface ItemSourcesResult {
+export interface ItemSourcesResult<Source = LootSource | DirectSource> {
   item: Entity
-  sources: LootSource[]
+  status: EvidenceStatus
+  sources: Source[]
   nextCursor?: string
   coverage: CoverageResult
 }
 
 export interface TrainerSpellsResult {
   npc: Entity
+  status: EvidenceStatus
   spells: TrainerSpell[]
   nextCursor?: string
   coverage: CoverageResult
@@ -115,9 +147,17 @@ function entity(row: Row | undefined, type: string, id: string): Entity {
   }
 }
 
-function linkEvidence(row: Row, fallback?: Evidence | null): Evidence {
+function evidenceStatus(subject: Entity, hasEvidence: boolean): EvidenceStatus {
+  return subject.evidence === null ? 'missing-entity' : hasEvidence ? 'known' : 'unknown'
+}
+
+function linkEvidence(
+  row: Row,
+  fallback?: Evidence | null,
+  detail = row.detail === null ? undefined : parseObject(row, 'detail')
+): Evidence {
   const source = textColumn(row, 'source')
-  const locator = row.detail === null ? null : text(parseObject(row, 'detail').locator)
+  const locator = text(detail?.locator)
   return { source, locator: locator ?? (fallback?.source === source ? fallback.locator : null) }
 }
 
@@ -184,13 +224,16 @@ const lootPaths = `
   )
 `
 
-export function itemSources(db: DatabaseSync, args: PageArgs): ItemSourcesResult {
-  const id = stringArg(args.id, 'id', 1024)
-  const limit = pageSize(args.limit)
-  const scope = cursorScope(['item-sources', id])
+function lootRows(
+  db: DatabaseSync,
+  id: string,
+  scope: string,
+  cursor: string | undefined,
+  take: number
+): Row[] {
   const [path, owner, difficulty] =
-    args.cursor === undefined ? ['', '0', '0'] : decodeCursor(args.cursor, scope, 3)
-  if (args.cursor !== undefined && !/^(?:[0-9a-f]{16})+$/.test(path)) {
+    cursor === undefined ? ['', '0', '0'] : decodeCursor(cursor, scope, 3)
+  if (cursor !== undefined && !/^(?:[0-9a-f]{16})+$/.test(path)) {
     throw new Error('Invalid cursor position')
   }
   const position = {
@@ -203,11 +246,11 @@ export function itemSources(db: DatabaseSync, args: PageArgs): ItemSourcesResult
   const cursorParams = '($path, $owner, $difficulty)'
   const rows = db
     .prepare(`${lootPaths}
-      SELECT * FROM owners WHERE ${cursorKey} ${args.cursor === undefined ? '>' : '>='} ${cursorParams}
+      SELECT * FROM owners WHERE ${cursorKey} ${cursor === undefined ? '>' : '>='} ${cursorParams}
       ORDER BY path_key, owner_id, difficulty_id LIMIT $limit
     `)
-    .all({ ...position, $limit: limit + (args.cursor === undefined ? 1 : 2) })
-  if (args.cursor !== undefined) {
+    .all({ ...position, $limit: take + (cursor === undefined ? 0 : 1) })
+  if (cursor !== undefined) {
     const anchor = rows.shift()
     if (
       anchor?.path_key !== path ||
@@ -215,6 +258,116 @@ export function itemSources(db: DatabaseSync, args: PageArgs): ItemSourcesResult
       anchor.difficulty_id !== position.$difficulty
     ) {
       throw new Error('Invalid cursor for this catalog')
+    }
+  }
+  return rows
+}
+
+function directRows(
+  db: DatabaseSync,
+  id: string,
+  method: DirectSource['method'],
+  scope: string,
+  cursor: string | undefined,
+  take: number
+): Row[] {
+  const anchor = cursor === undefined ? 0 : cursorId(decodeCursor(cursor, scope, 1)[0])
+  const rows = db
+    .prepare(`
+    SELECT * FROM links INDEXED BY links_to
+    WHERE to_type = 'item' AND to_id = ? AND link_id ${cursor === undefined ? '>' : '>='} ?
+      AND ${directFilters[method]}
+    ORDER BY link_id LIMIT ?
+  `)
+    .all(id, anchor, take + (cursor === undefined ? 0 : 1))
+  if (cursor !== undefined && rows.shift()?.link_id !== anchor) {
+    throw new Error('Invalid cursor for this catalog')
+  }
+  return rows
+}
+
+function sellerLocation(db: DatabaseSync, owner: Entity): ReturnType<typeof npcFacts> {
+  const facts = npcFacts(db, owner, 1)
+  if (!facts) {
+    return undefined
+  }
+  return {
+    spawnCount: facts.spawnCount,
+    spawnLimit: facts.spawnLimit,
+    spawns: facts.spawns.map((spawn) => ({
+      spawnId: spawn.spawnId,
+      source: spawn.source,
+      locator: spawn.locator,
+      map: spawn.map,
+      area: spawn.area,
+      zone: spawn.zone,
+      world: spawn.world,
+      zoneMapStatus: spawn.zoneMapStatus,
+      zoneMap: spawn.zoneMap,
+      estimatedZoneMap: spawn.estimatedZoneMap,
+      zoneMapInference: spawn.zoneMapInference,
+      nearbyPointOfInterest: spawn.nearbyPointOfInterest
+    }))
+  }
+}
+
+export function itemSources(
+  db: DatabaseSync,
+  args: PageArgs & { method?: 'loot' }
+): ItemSourcesResult<LootSource>
+export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSourcesResult
+export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSourcesResult {
+  const id = stringArg(args.id, 'id', 1024)
+  const limit = pageSize(args.limit)
+  const selected = args.method ?? 'loot'
+  if (selected !== 'all' && !methods.includes(selected)) {
+    throw new Error('Invalid acquisition method')
+  }
+  const requested = selected === 'all' ? methods : [selected]
+  const allScope = selected === 'all' ? cursorScope(['item-sources', id, 'all']) : undefined
+  let start = 0
+  let { cursor } = args
+  if (allScope !== undefined && cursor !== undefined) {
+    const [method, innerCursor] = decodeCursor(cursor, allScope, 2)
+    start = requested.findIndex((candidate) => candidate === method)
+    if (start < 0) {
+      throw new Error('Invalid cursor position')
+    }
+    cursor = innerCursor
+  }
+
+  const page: { method: Method; row: Row; scope: string }[] = []
+  let nextCursor: string | undefined
+  for (const method of requested.slice(start)) {
+    // Keep the original loot cursor format valid for both implicit and explicit loot lookups.
+    const scope = cursorScope(
+      method === 'loot' ? ['item-sources', id] : ['item-sources', id, method]
+    )
+    const take = limit - page.length + 1
+    const rows =
+      method === 'loot'
+        ? lootRows(db, id, scope, cursor, take)
+        : directRows(db, id, method, scope, cursor, take)
+    cursor = undefined
+    for (const row of rows) {
+      if (page.length === limit) {
+        const last = page[limit - 1]
+        const inner =
+          last.method === 'loot'
+            ? encodeCursor(
+                last.scope,
+                textColumn(last.row, 'path_key'),
+                String(last.row.owner_id),
+                String(last.row.difficulty_id)
+              )
+            : encodeCursor(last.scope, String(last.row.link_id))
+        nextCursor = allScope === undefined ? inner : encodeCursor(allScope, last.method, inner)
+        break
+      }
+      page.push({ method, row, scope })
+    }
+    if (nextCursor !== undefined) {
+      break
     }
   }
 
@@ -226,13 +379,39 @@ export function itemSources(db: DatabaseSync, args: PageArgs): ItemSourcesResult
     WHERE membership.link_id = ?
   `)
   const cachedEntries = new Map<string, LootEntry>()
-  const sources = rows.slice(0, limit).map((row): LootSource => {
+  const locations = new Map<string, ReturnType<typeof sellerLocation>>()
+  const sources = page.map(({ method, row }): LootSource | DirectSource => {
+    if (method !== 'loot') {
+      const type = textColumn(row, 'from_type')
+      const ownerId = textColumn(row, 'from_id')
+      const owner = entity(record.get(type, ownerId), type, ownerId)
+      const relation = textColumn(row, 'relation')
+      const detail = row.detail === null ? {} : parseObject(row, 'detail')
+      const source: DirectSource = {
+        method,
+        kind: method,
+        relation,
+        owner,
+        ownerEvidence: linkEvidence(row, owner.evidence, detail),
+        detail
+      }
+      if (method === 'vendor') {
+        let location = locations.get(ownerId)
+        if (!location) {
+          location = sellerLocation(db, owner)
+          locations.set(ownerId, location)
+        }
+        source.location = location
+      }
+      return source
+    }
     const tableId = textColumn(row, 'table_id')
     const table = tableId.slice(0, tableId.indexOf(':'))
     const ownerLink = requiredRow(link, Number(row.owner_id))
     const ownerType = textColumn(ownerLink, 'from_type')
     const ownerId = textColumn(ownerLink, 'from_id')
     const source: LootSource = {
+      method,
       kind: lootKinds[table] ?? textColumn(ownerLink, 'relation'),
       owner: entity(record.get(ownerType, ownerId), ownerType, ownerId),
       ownerEvidence: linkEvidence(ownerLink),
@@ -275,28 +454,23 @@ export function itemSources(db: DatabaseSync, args: PageArgs): ItemSourcesResult
     }
     return source
   })
-  const last = rows[limit - 1]
+  const item = entity(record.get('item', id), 'item', id)
   return {
-    item: entity(record.get('item', id), 'item', id),
+    item,
+    status: evidenceStatus(item, sources.length > 0),
     sources,
-    ...(rows.length > limit
-      ? {
-          nextCursor: encodeCursor(
-            scope,
-            textColumn(last, 'path_key'),
-            String(last.owner_id),
-            String(last.difficulty_id)
-          )
-        }
-      : {}),
-    coverage: coverage(db, { types: ['item', 'loot-entry', 'loot-table'] })
+    ...(nextCursor === undefined ? {} : { nextCursor }),
+    coverage: coverage(db, {
+      types: ['item', ...requested.flatMap((method) => sourceDomains[method])]
+    })
   }
 }
 
 const trainerLessons = `
   WITH lessons AS (
     SELECT assignment.link_id AS assignment_id, assignment.to_id AS trainer_id,
-      taught.to_id AS lesson_id, cast_link.to_id AS cast_id, learn.link_id AS learn_id,
+      taught.link_id AS taught_id, taught.to_id AS lesson_id,
+      cast_link.to_id AS cast_id, learn.link_id AS learn_id,
       coalesce(learn.to_id, cast_link.to_id) AS spell_id,
       coalesce(spell.name_key, '') AS name_key,
       json_extract(spell.summary, '$.NameSubtext_lang') AS subtext,
@@ -377,6 +551,9 @@ export function trainerSpells(
     const castId = textColumn(row, 'cast_id')
     const lessonId = textColumn(row, 'lesson_id')
     const lessonRow = record.get('trainer-spell', lessonId)
+    const lessonEvidence = lessonRow
+      ? { source: textColumn(lessonRow, 'source'), locator: textColumn(lessonRow, 'locator') }
+      : linkEvidence(requiredRow(link, Number(row.taught_id)))
     const castSpell = entity(record.get('spell', castId), 'spell', castId)
     const rank = row.rank_id === null ? undefined : requiredRow(link, Number(row.rank_id))
     const learns = row.learn_id === null ? undefined : requiredRow(link, Number(row.learn_id))
@@ -390,8 +567,7 @@ export function trainerSpells(
         id: lessonId,
         trainerId: textColumn(row, 'trainer_id'),
         castSpell,
-        source: lessonRow ? textColumn(lessonRow, 'source') : 'tdb:trainer_spell',
-        locator: lessonRow ? textColumn(lessonRow, 'locator') : null,
+        ...lessonEvidence,
         requirements: lessonRow?.detail ? parseObject(lessonRow, 'detail') : {}
       },
       assignment: linkEvidence(assignmentLink)
@@ -405,8 +581,10 @@ export function trainerSpells(
     return result
   })
   const last = rows[limit - 1]
+  const npc = entity(record.get('npc', id), 'npc', id)
   return {
-    npc: entity(record.get('npc', id), 'npc', id),
+    npc,
+    status: evidenceStatus(npc, spells.length > 0),
     spells,
     ...(rows.length > limit
       ? {

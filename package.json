@@ -32,6 +32,7 @@
     "dev": "vp pack --watch",
     "prepack": "vp run build",
     "prepare": "vp config",
+    "prepublishOnly": "vp run test:packed",
     "test": "vp test",
     "test:packed": "vp run build && node tests/packed.mjs"
   },

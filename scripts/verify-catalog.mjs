@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 
 export const itemLookup = { type: 'item', id: '49623' }
@@ -132,7 +133,7 @@ async function verifyCatalog(cli) {
       return (await callTool(client, name, args)).structuredContent
     }
     async function get(type, id) {
-      const { record } = await lookup('get_record', { type, id })
+      const { record } = await lookup('get_record', { type, id, view: 'full' })
       assert.equal(record?.type, type, `${type}:${id}`)
       assert.equal(record?.id, id, `${type}:${id}`)
       assert(record?.locator, `${type}:${id} source locator`)
@@ -154,11 +155,40 @@ async function verifyCatalog(cli) {
       async inventory() {
         const compact = await lookup('get_coverage', {})
         assert(!compact.sources, 'Source inventory is opt-in')
-        const { sources } = await lookup('get_coverage', { includeSources: true })
+        assert(compact.domainCounts.loaded > 0)
+        assert.deepEqual(compact.domains, [])
+        const { domains } = await lookup('get_coverage', { coverage: 'full' })
+        const sources = []
+        const cursors = new Set()
+        async function inventoryPage(cursor) {
+          const page = await lookup('get_coverage', { includeSources: true, limit: 40, cursor })
+          assert(page.sources.length > 0 && page.sources.length <= 40)
+          sources.push(...page.sources)
+          if (page.nextCursor !== undefined) {
+            assert.equal(typeof page.nextCursor, 'string')
+            assert(!cursors.has(page.nextCursor), 'Repeated inventory cursor')
+            cursors.add(page.nextCursor)
+            await inventoryPage(page.nextCursor)
+          }
+        }
+        await inventoryPage()
+        assert(cursors.size > 0, 'Source inventory must span multiple pages')
+        const ids = sources.map(({ id }) => id)
+        assert.equal(new Set(ids).size, ids.length, 'Duplicate source ID')
+        const db = new DatabaseSync(process.env.WOTLK_DATA_DB, { readOnly: true })
+        try {
+          const expected = db.prepare('SELECT id FROM sources ORDER BY id').all()
+          assert.deepEqual(
+            ids,
+            expected.map(({ id }) => id)
+          )
+        } finally {
+          db.close()
+        }
         assertSourceInventory(sources)
         for (const [type] of namedRecords) {
           assert(
-            compact.domains.some((domain) => domain.type === type && domain.status !== 'missing'),
+            domains.some((domain) => domain.type === type && domain.status !== 'missing'),
             type
           )
         }
@@ -181,7 +211,7 @@ async function verifyCatalog(cli) {
         )
       },
       async loadedTypes() {
-        const { domains } = await lookup('get_coverage', {})
+        const { domains } = await lookup('get_coverage', { coverage: 'full' })
         const queryable = domains.filter(({ status }) => status !== 'missing')
         await inOrder(queryable, async ({ type }) => {
           const {

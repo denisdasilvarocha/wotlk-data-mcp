@@ -1,32 +1,34 @@
 # Query the build 12340 catalog
 
-Use `get_record` when you know the type and ID. Use `get_coverage` to discover record types or check a missing input. Add `includeSources: true` for input revisions, checksums, build, import status and row counts.
+Use `get_record` when you know the type and ID. The default compact view returns the name, summary, source and locator. Pass `view: "full"` for raw fields, gameplay facts and source revision. `get_coverage` returns domain counts by default. Pass `coverage: "full"` for the type list and source gaps.
 
 ## Search
 
-For a known English name, pass `types` and `match: "exact"` to `search`. Omit `match` for a partial name. An exact match can still return several ranks, difficulties or faction variants. Inspect their IDs. Pass `nextCursor` back as `cursor` with the same filters to read another page.
+For a known English name, pass `types` and `match: "exact"` to `search`. Use `match: "prefix"` for the start of a name. Use the default `contains` for a substring. Specify a type when possible. Inspect same-name hits for rank, difficulty, hand or faction. For spells, `filters.spellRank` selects the numeric rank. A spelling suggestion is not a match. Pass `nextCursor` back as `cursor` with the same filters to read another page.
 
 | Question | Tool | Arguments |
 | --- | --- | --- |
 | Which build is installed? | `get_record` | `{"type":"build","id":"12340"}` |
 | Which items are named Warglaive of Azzinoth? | `search` | `{"types":["item"],"query":"Warglaive of Azzinoth","match":"exact"}` |
 | Which boss drops Last Laugh, and which difficulty owns the loot? | `get_item_sources` | `{"id":"40402"}` |
+| Who sells Recipe: Westfall Stew and where? | `get_item_sources` | `{"id":"728","method":"vendor"}` |
+| Which sources does the catalog know for the recipe? | `get_item_sources` | `{"id":"728","method":"all"}` |
 | Does Gelman Stonehand teach Smelt Silver? | `get_trainer_spells` | `{"id":"5513","query":"Smelt Silver"}` |
-| How much reputation does The Light of Dawn award? | `get_record` | `{"type":"quest","id":"12801"}` |
-| What does GetItemInfo return? | `get_record` | `{"type":"lua-function","id":"GetItemInfo"}` |
+| How much reputation does The Light of Dawn award? | `get_record` | `{"type":"quest","id":"12801","view":"full"}` |
+| What does GetItemInfo return? | `get_record` | `{"type":"lua-function","id":"GetItemInfo","view":"full"}` |
 | Which epic plate items require level 78 through 80? | `search` | `{"types":["item"],"filters":{"quality":4,"armorSubclass":4,"minRequiredLevel":78,"maxRequiredLevel":80},"limit":10}` |
 | Which quests offer item 35279 as a choice? | `get_relationships` | `{"type":"item","id":"35279","direction":"incoming","relation":"choice-reward"}` |
 | Which static symbols mention GetRow? | `search` | `{"types":["offset"],"query":"GetRow","filters":{"subsystem":"client-db"}}` |
 
 Item level measures equipment strength. Required level is the character level needed to use an item. Search supports separate minimum and maximum values for each.
 
-Use `get_coverage` with `{"types":["item","spell"]}` to distinguish missing data from a search with zero matches. Use `includeSources` for each table’s status and checksum. A full source inventory can be large. Select types to narrow it.
+Use `get_coverage` with `{"types":["item","spell"]}` to distinguish missing data from an empty result. Add `includeSources: true` to page through input revisions, checksums, import status and row counts. Use `limit` and `cursor` only with `includeSources: true`. Source pages default to 20 rows.
 
-A relationship keeps the referenced type and ID even when its target is absent. A title can have no known awarding achievement. Missing acquisition links leave the source unknown.
+`get_item_sources` defaults to `method: "loot"`. Choose `vendor`, `craft`, `quest` or `all` for other acquisition questions. Keep estimated seller map coordinates distinct from recorded world coordinates. For items and trainer lessons, `missing-entity` means the requested item or NPC is not in the snapshot. `unknown` means no evidence matched the request. `known` means the catalog returned evidence. A loaded domain does not prove that an empty result is exhaustive in the game.
 
-Use `npc` or its alias `creature` for a creature ID. For direct vendor stock, follow outgoing `sells` links. Quest givers and recipients link to the quest through incoming `starts` and `ends` links. Follow all pages before drawing conclusions about inventory or lessons.
+Call `get_relationships` with `view: "summary"` to discover relation names and directions before filtering. Use the default detail view to read evidence and page through links. A link retains its referenced type and ID even when its target record is absent. NPC stock uses outgoing `sells`. Quest givers and recipients use incoming `starts` and `ends`.
 
-In `get_record`, inspect `record.gameplay` for calculated reputation, wearable set slots, achievement criteria, spawn positions and spell durations. Raw fields and source locators remain available. Compare base boss IDs with difficulty-specific loot owners, and wearable equipment slots with the alternative items for each slot.
+In the full record view, inspect `record.gameplay` for calculated reputation, wearable set slots, achievement criteria, spawn positions and spell durations. Compare base boss IDs with difficulty-specific loot owners, and wearable equipment slots with the alternative items for each slot.
 
 ## Client input
 

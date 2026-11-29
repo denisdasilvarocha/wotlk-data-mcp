@@ -74,7 +74,7 @@ interface NpcFacts {
   spawns: SpawnLocation[]
 }
 
-const spawnLimit = 16
+const defaultSpawnLimit = 16
 const zoneMapCandidateLimit = 3
 const cityFlags = 0x108
 const pointOfInterestRadius = 100
@@ -348,7 +348,11 @@ function spawnLocation(
   return location
 }
 
-export function npcFacts(db: DatabaseSync, record: CatalogRecord): NpcFacts | undefined {
+export function npcFacts(
+  db: DatabaseSync,
+  record: Pick<CatalogRecord, 'type' | 'id'>,
+  spawnLimit: 1 | typeof defaultSpawnLimit = defaultSpawnLimit
+): NpcFacts | undefined {
   if (record.type !== 'npc' && record.type !== 'npc-spawn') {
     return undefined
   }
@@ -374,15 +378,18 @@ export function npcFacts(db: DatabaseSync, record: CatalogRecord): NpcFacts | un
           .all(record.id)
       : db
           .prepare(`SELECT DISTINCT ${spawnFields} ${spawnLinks} ORDER BY l.link_id LIMIT ?`)
-          .all(record.id, spawnLimit)
+          .all(record.id, spawnLimit + 1)
   if (rows.length === 0) {
     return { spawnCount: 0, spawnLimit, spawns: [] }
   }
 
   const count =
-    rows.length === spawnLimit
+    rows.length > spawnLimit
       ? db.prepare(`SELECT count(DISTINCT r.id) AS total ${spawnLinks}`).get(record.id)?.total
       : rows.length
+  if (rows.length > spawnLimit) {
+    rows.pop()
+  }
   const lookup = db.prepare(`
     SELECT name, source, locator, json_extract(detail, '$.ParentAreaID') AS parentAreaId
     FROM records

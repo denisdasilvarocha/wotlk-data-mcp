@@ -69,6 +69,52 @@ describe('catalog navigation', () => {
     add(writer, 'item', '5', 'Rune* Imitation')
 
     expect(search(db, { query: 'Rune[?]*' }).records.map(({ id }) => id)).toEqual(['1', '2', '3'])
+    expect(search(db, { query: 'Rune[?]*', match: 'prefix' }).records.map(({ id }) => id)).toEqual([
+      '1',
+      '2'
+    ])
+  })
+
+  it('matches straight and curly apostrophes and scopes record aliases to their type', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    add(writer, 'item', '1', 'King’s Band')
+    add(writer, 'item', '2', "King's Band")
+    add(writer, 'item', '3', 'Old King’s Band')
+    add(writer, 'map', '631', 'Icecrown Citadel')
+    const exact = search(db, { query: "King's Band", match: 'exact', limit: 1 })
+    expect(exact.records.map(({ id }) => id)).toEqual(['2'])
+    expect(
+      search(db, { query: 'King’s Band', match: 'exact', cursor: exact.nextCursor }).records.map(
+        ({ id }) => id
+      )
+    ).toEqual(['1'])
+    expect(search(db, { query: "King's Band" }).records.map(({ id }) => id)).toEqual([
+      '2',
+      '1',
+      '3'
+    ])
+    for (const match of ['exact', 'prefix', 'contains'] as const) {
+      expect(
+        search(db, { query: 'ICC', types: ['maps'], match }).records.map(({ id }) => id)
+      ).toEqual(['631'])
+      expect(search(db, { query: 'ICC', types: ['item'], match }).records).toEqual([])
+    }
+  })
+
+  it('suggests nearby records on a miss without replacing matches or leaking other types', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    add(writer, 'item', '2', 'Shadowmourne')
+    add(writer, 'item', '1', 'Shadowmourne')
+    add(writer, 'quest', '3', 'Shadowmorne')
+    const miss = search(db, { query: 'Shadowmorne', types: ['item'], match: 'exact' })
+    expect(miss.records).toEqual([])
+    expect(miss.suggestions?.records).toEqual([
+      { type: 'item', id: '1', name: 'Shadowmourne' },
+      { type: 'item', id: '2', name: 'Shadowmourne' }
+    ])
+    expect(search(db, { query: 'Shadowmorne', match: 'exact' }).suggestions).toBeUndefined()
   })
 
   it('resolves aliases and separates known coverage gaps from unrecognized types', () => {
@@ -107,7 +153,7 @@ describe('catalog navigation', () => {
     })
     expect(coverage(db, { types: ['item', 'unrecognized'] }).importCommand).toBeDefined()
     expect(coverage(db, { types: ['npc', 'unrecognized'] }).importCommand).toBeUndefined()
-    expect(coverage(db, { types: ['Items'] }).domains).toMatchObject([
+    expect(coverage(db, { types: ['Items'], coverage: 'full' }).domains).toMatchObject([
       { type: 'item', status: 'missing', missing: [{ id: 'client' }] }
     ])
     expect(coverage(db, { types: ['Items'], coverage: 'compact' }).domains).toEqual([
@@ -118,8 +164,11 @@ describe('catalog navigation', () => {
       domains: [{ type: 'game-object', status: 'loaded' }],
       domainCounts: { loaded: 2, partial: 0, missing: 1 }
     })
-    expect(coverage(db).domains).toHaveLength(3)
-    expect(coverage(db, { coverage: 'compact' }).domains).toEqual([])
+    expect(coverage(db, { coverage: 'full' }).domains).toHaveLength(3)
+    expect(coverage(db)).toMatchObject({
+      domains: [],
+      domainCounts: { loaded: 2, partial: 0, missing: 1 }
+    })
   })
 
   it('suggests nearby relations for the requested record and direction', () => {

@@ -1,3 +1,4 @@
+import { evaluateCatalog } from '../scripts/evaluate-catalog.mjs'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import assert from 'node:assert/strict'
@@ -63,16 +64,8 @@ try {
     const server = client.getServerVersion()
     assert.equal(server?.name, packageName)
     assert.equal(server?.version, metadata.version)
-    assert.match(client.getInstructions(), /match="exact"/u)
-    const { tools } = await client.listTools()
-    assert.deepEqual(tools.map(({ name }) => name).toSorted(), [
-      'get_coverage',
-      'get_item_sources',
-      'get_record',
-      'get_relationships',
-      'get_trainer_spells',
-      'search'
-    ])
+    assert(client.getInstructions()?.trim())
+    await evaluateCatalog(client)
     const examples = [
       ['item', '49623', 'Shadowmourne'],
       ['spell', '133', 'Fireball'],
@@ -102,21 +95,12 @@ try {
     }
     const { sources } = await read('get_item_sources', { id: '40402' })
     assert(sources.some(({ owner, baseNpc }) => owner.id === '30061' && baseNpc?.id === '15990'))
-    const { spells } = await read('get_trainer_spells', { id: '5513', query: 'Smelt Silver' })
-    assert(spells.some(({ spell }) => spell.id === '2658'))
-    const quest = await read('get_record', { type: 'quest', id: '12801' })
+    const quest = await read('get_record', { type: 'quest', id: '12801', view: 'full' })
     const [reward] = quest.record.gameplay.reputation.rewards
     assert.deepEqual([reward.factionId, reward.ordinaryAmount], ['1098', 3900])
-    const set = await read('get_record', { type: 'itemset', id: '762' })
+    const set = await read('get_record', { type: 'itemset', id: '762', view: 'full' })
     const { listedItemCount, wearableSlotCount } = set.record.gameplay.itemSet
     assert.deepEqual([listedItemCount, wearableSlotCount], [8, 3])
-    const invalidArgs = [{ filters: { unknown: true } }, { cursor: 'invalid' }]
-    const invalidResults = await Promise.all(
-      invalidArgs.map((args) => client.callTool({ name: 'search', arguments: args }))
-    )
-    for (const invalid of invalidResults) {
-      assert.equal(invalid.isError, true, JSON.stringify(invalid))
-    }
   } finally {
     await client.close()
   }
