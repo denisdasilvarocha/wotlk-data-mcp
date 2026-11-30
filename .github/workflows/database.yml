@@ -1,0 +1,72 @@
+name: Database release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/database.yml
+      - data/manifest.json
+      - data/catalog.sqlite.zst.*
+
+permissions:
+  contents: read
+
+jobs:
+  identify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.manifest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: /data/manifest.json
+          sparse-checkout-cone-mode: false
+      - id: manifest
+        shell: bash
+        run: |
+          digest=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' data/manifest.json)
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: identify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: database-release-${{ needs.identify.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish database
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.identify.outputs.digest }}
+        working-directory: data
+        shell: bash
+        run: |
+          tag="database-$DIGEST"
+          if release=$(gh release view "$tag" --json isDraft,assets); then
+            if jq -e '.isDraft == false and any(.assets[]; .name == "database")' <<< "$release"; then
+              exit 0
+            fi
+          else
+            release=
+          fi
+          jq -er '.parts[] | "\(.sha256)  \(.file)"' manifest.json | sha256sum --check --strict
+          jq -er '.parts[].file' manifest.json | while IFS= read -r part; do
+            cat -- "$part"
+          done > database
+          zstd -dc database | sha256sum --check <(printf '%s  -\n' "$DIGEST")
+          if [[ -n "$release" ]]; then
+            gh release upload "$tag" database --clobber
+            if jq -e '.isDraft' <<< "$release"; then
+              gh release edit "$tag" --draft=false --latest=false
+            fi
+          else
+            gh release create "$tag" database --target "$GITHUB_SHA" --latest=false \
+              --title 'Build 12340 database' --notes 'Zstandard-compressed SQLite catalog.'
+          fi

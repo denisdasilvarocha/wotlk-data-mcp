@@ -1,0 +1,138 @@
+import { assertItemLookup, callTool } from '../scripts/verify-catalog.mjs'
+import { evaluateCatalog } from './evaluate-catalog.mjs'
+import { Client } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
+
+const packageName = 'wotlk-data-mcp'
+const projectRoot = fileURLToPath(new URL('..', import.meta.url))
+const cwd = mkdtempSync(join(tmpdir(), 'wotlk-data-mcp-pack-'))
+const windows = process.platform === 'win32'
+const npm = windows ? process.execPath : 'npm'
+const npmArgs = windows
+  ? [join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')]
+  : []
+
+try {
+  const archive = execFileSync(
+    npm,
+    [...npmArgs, 'pack', projectRoot, '--ignore-scripts', '--loglevel=error'],
+    { cwd, encoding: 'utf8' }
+  ).trim()
+  execFileSync(
+    npm,
+    [...npmArgs, 'install', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', archive],
+    { cwd, stdio: 'inherit' }
+  )
+
+  const installed = join(cwd, 'node_modules', packageName)
+  const metadata = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
+  const manifest = JSON.parse(readFileSync(join(installed, 'data', 'manifest.json'), 'utf8'))
+  assert(!existsSync(join(installed, 'dist', 'catalog.sqlite')))
+  const catalog = join(projectRoot, 'dist', 'catalog.sqlite')
+  const db = new DatabaseSync(catalog, { readOnly: true })
+  try {
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM records').get().n, manifest.records)
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM links').get().n, manifest.relationships)
+  } finally {
+    db.close()
+  }
+  const bin = windows
+    ? join(installed, metadata.bin[packageName])
+    : join(cwd, 'node_modules', '.bin', packageName)
+  const offline = process.allowedNodeEnvironmentFlags.has('--allow-net')
+  const nodeFlags = offline ? ['--permission', '--allow-fs-read=*'] : []
+  const stdio = {
+    command: process.execPath,
+    args: [...nodeFlags, bin, '--db', catalog],
+    cwd,
+    env: { XDG_DATA_HOME: cwd }
+  }
+  const client = new Client(
+    { name: 'packed-package-test', version: '1.0.0' },
+    { versionNegotiation: { mode: { pin: '2026-07-28' } } }
+  )
+  const protocolErrors = []
+  Object.assign(client, {
+    onerror(error) {
+      protocolErrors.push(error.message)
+    }
+  })
+
+  try {
+    await client.connect(new StdioClientTransport(stdio))
+    assert.equal(client.getNegotiatedProtocolVersion(), '2026-07-28')
+    const server = client.getServerVersion()
+    assert.equal(server?.name, packageName)
+    assert.equal(server?.version, metadata.version)
+    assert(client.getInstructions()?.trim())
+    await evaluateCatalog(client)
+    const examples = [
+      ['item', '49623', 'Shadowmourne'],
+      ['spell', '133', 'Fireball'],
+      ['lua-function', 'GetItemInfo', 'GetItemInfo']
+    ]
+    await Promise.all(
+      examples.map(async ([type, id, name]) => {
+        const lookup = await client.callTool({ name: 'get_record', arguments: { type, id } })
+        assert.ok(!lookup.isError, JSON.stringify(lookup.content))
+        const record = lookup.structuredContent?.record
+        assert.deepEqual([record?.type, record?.id, record?.name], [type, id, name])
+        assert.deepEqual(JSON.parse(lookup.content[0].text), lookup.structuredContent)
+      })
+    )
+    const stock = await client.callTool({
+      name: 'search',
+      arguments: { types: ['item'], query: 'Copper Bar', match: 'exact' }
+    })
+    assert.deepEqual(
+      stock.structuredContent?.records.map(({ id }) => id),
+      ['2840']
+    )
+    async function read(name, args) {
+      const result = await client.callTool({ name, arguments: args })
+      assert(!result.isError, JSON.stringify(result.content))
+      return result.structuredContent
+    }
+    const { sources } = await read('get_item_sources', { id: '40402' })
+    assert(sources.some(({ owner, baseNpc }) => owner.id === '30061' && baseNpc?.id === '15990'))
+    const quest = await read('get_record', { type: 'quest', id: '12801', view: 'full' })
+    const [reward] = quest.record.gameplay.reputation.rewards
+    assert.deepEqual([reward.factionId, reward.ordinaryAmount], ['1098', 3900])
+    const set = await read('get_record', { type: 'itemset', id: '762', view: 'full' })
+    const { listedItemCount, wearableSlotCount } = set.record.gameplay.itemSet
+    assert.deepEqual([listedItemCount, wearableSlotCount], [8, 3])
+  } finally {
+    await client.close()
+  }
+  assert.deepEqual(protocolErrors, [])
+
+  const legacy = new Client(
+    { name: 'packed-package-legacy-test', version: '1.0.0' },
+    { versionNegotiation: { mode: 'legacy' } }
+  )
+  try {
+    await legacy.connect(new StdioClientTransport(stdio))
+    assert.equal(legacy.getNegotiatedProtocolVersion(), '2025-11-25')
+    const { structuredContent } = await callTool(legacy, 'get_record', {
+      type: 'item',
+      id: '49623'
+    })
+    assertItemLookup(structuredContent)
+  } finally {
+    await legacy.close()
+  }
+
+  const network = offline ? ' with network access denied' : ''
+  process.stdout.write(
+    `Packed CLI passed modern and legacy stdio checks, tool discovery, and gameplay and Lua lookups${network}.\n`
+  )
+} finally {
+  rmSync(cwd, { recursive: true, force: true })
+}

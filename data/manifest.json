@@ -1,0 +1,31 @@
+{
+  "build": 12340,
+  "locale": "enGB",
+  "records": 1995625,
+  "relationships": 3201817,
+  "bytes": 2608693248,
+  "sha256": "5c144627a279aaccef4b55292c76452ccb46d72713e29bb89659e7882fae798c",
+  "distribution": "Approved by repository owner for distribution in this repository and npm package on 2026-11-29.",
+  "parts": [
+    {
+      "file": "catalog.sqlite.zst.001",
+      "sha256": "aa50c9f8a094d214c6c15f0d1b5962cdee13895888c81c56b7915a23eeac4e2e"
+    },
+    {
+      "file": "catalog.sqlite.zst.002",
+      "sha256": "a9757ee8af94372b83702ddb88cea513daa4013047b6f4a9170911875f4782f7"
+    },
+    {
+      "file": "catalog.sqlite.zst.003",
+      "sha256": "4ec1178726205c6336ce0d369a8162b49bd5baeaa70670138e0f51f26daf25f6"
+    },
+    {
+      "file": "catalog.sqlite.zst.004",
+      "sha256": "2b59528ec11e4731f51225ada7bcb45c6fb1a487f001678b8bc7496333a7149d"
+    },
+    {
+      "file": "catalog.sqlite.zst.005",
+      "sha256": "cf3072324c864ea04a4eb529b00495bf0483e1e9b8d485a3f98fbd02d055cc37"
+    }
+  ]
+}
