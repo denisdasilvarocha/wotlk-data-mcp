@@ -16,8 +16,7 @@
   },
   "files": [
     "dist/*.mjs",
-    "data/manifest.json",
-    "NOTICE"
+    "data/manifest.json"
   ],
   "type": "module",
   "publishConfig": {
