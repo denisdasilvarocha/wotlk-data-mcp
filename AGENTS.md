@@ -10,7 +10,7 @@ Node.js 24.12.0 or later, strict TypeScript ESM, Node's built-in SQLite, MCP SDK
 
 ```sh
 vp install      # Install dependencies
-vp run build    # Bundle the CLI and restore dist/catalog.sqlite (allow 2.5 GiB)
+vp run build    # Bundle the CLI
 vp check        # Check formatting, lint, and types
 vp test         # Run unit tests
 ```
@@ -30,8 +30,8 @@ vp test         # Run unit tests
 
 ## Catalog boundaries
 
-- The build restores the bundled database from the checked-in archive parts and `data/manifest.json`. Use authorized local inputs for custom imports and write the output outside the package. Each import replaces the whole snapshot, so supply every source you want to keep.
-- The CLI selects the first available setting in this order: `--db`, `WOTLK_DATA_DB`, an existing user snapshot, then the bundled catalog. Set `WOTLK_DATA_DB="$PWD/dist/catalog.sqlite"` when verifying the bundle. Restart connected clients after replacing a snapshot.
+- GitHub Releases serve the checksummed default database. To reconstruct it locally, run `node scripts/restore-catalog.mjs` after the build. Use authorized inputs for custom imports and write the output outside the package. Each import replaces the whole snapshot, so supply every source you want to keep.
+- The CLI selects `--db`, `WOTLK_DATA_DB`, an existing user snapshot, or the release snapshot in that order. Restart connected clients after replacing a snapshot.
 - Regenerate `src/dbc-layouts.json` with `scripts/compile-dbc-layouts.py` using the WoWDBDefs revision pinned in the script. Preserve the attribution in [NOTICE](NOTICE).
 
 ## Verification

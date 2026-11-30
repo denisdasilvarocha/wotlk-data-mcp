@@ -2,10 +2,11 @@
 
 ## Reproduce
 
-Run these commands from a source checkout to benchmark the bundled snapshot.
+Run these commands from a source checkout to benchmark the release snapshot without downloading it.
 
 ```sh
 vp run build
+node scripts/restore-catalog.mjs
 export WOTLK_DATA_DB="$PWD/dist/catalog.sqlite"
 node scripts/verify-catalog.mjs
 node scripts/evaluate-catalog.mjs

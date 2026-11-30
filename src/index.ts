@@ -1,22 +1,24 @@
 #!/usr/bin/env node
+import manifest from '../data/manifest.json' with { type: 'json' }
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
 const usage = `wotlk-data-mcp [--db PATH]
 wotlk-data-mcp import [--lua DIR] [--world SQL] [--dbc DIR] [--offsets DIR] [--output PATH]
 
-Serve a read-only build 12340 reference over MCP stdio. The default is the local
-snapshot if present, otherwise the bundled gameplay catalog. WOTLK_DATA_DB selects a database.
+Serve a read-only build 12340 reference over MCP stdio. Use --db or WOTLK_DATA_DB
+to select a database. Otherwise use a local snapshot or download the release
+database on the first query. For a private release, set WOTLK_DATA_GITHUB_TOKEN.
 Import rebuilds the entire snapshot from the supplied inputs. Include every source
 you want to keep. Restart connected MCP clients after replacing their snapshot.`
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const dataHome = process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share')
-  const local = join(dataHome, 'wotlk-data-mcp', '12340.sqlite')
+  const dataDirectory = join(dataHome, 'wotlk-data-mcp')
+  const local = join(dataDirectory, '12340.sqlite')
   if (args.includes('--help') || args.includes('-h')) {
     process.stdout.write(`${usage}\n`)
     return
@@ -43,9 +45,17 @@ async function main(): Promise<void> {
     return
   }
   const { values } = parseArgs({ args, options: { db: { type: 'string' } } })
-  const bundled = fileURLToPath(new URL('./catalog.sqlite', import.meta.url))
   const { serve } = await import('./server.ts')
-  serve(values.db ?? process.env.WOTLK_DATA_DB ?? (existsSync(local) ? local : bundled))
+  serve(
+    values.db ??
+      process.env.WOTLK_DATA_DB ??
+      (existsSync(local)
+        ? local
+        : async (): Promise<string> => {
+            const { getDatabase } = await import('./database.ts')
+            return getDatabase(dataDirectory, manifest)
+          })
+  )
 }
 
 main().catch((error: unknown) => {

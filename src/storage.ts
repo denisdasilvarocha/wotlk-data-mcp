@@ -10,7 +10,7 @@ export function verifyCatalog(db: DatabaseSync): void {
     db.prepare('PRAGMA user_version').get()?.user_version !== catalogVersion
   ) {
     throw new Error(
-      'Incompatible catalog. Select the bundled catalog or rebuild with wotlk-data-mcp import.'
+      'Incompatible catalog. Use the default database or rebuild with wotlk-data-mcp import.'
     )
   }
 }

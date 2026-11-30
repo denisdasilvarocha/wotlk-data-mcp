@@ -7,7 +7,6 @@ export default defineConfig({
   pack: {
     entry: ['src/index.ts'],
     format: 'esm',
-    onSuccess: 'node scripts/restore-catalog.mjs',
     outExtensions: () => ({ js: '.mjs' }),
     dts: false,
     exports: false

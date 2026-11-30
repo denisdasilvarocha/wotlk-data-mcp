@@ -32,7 +32,7 @@ function toolResult(data: object): CallToolResult {
   return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }] }
 }
 
-export function serve(path: string): void {
+function openCatalog(path: string): DatabaseSync {
   const db = new DatabaseSync(path, { readOnly: true })
   try {
     verifyCatalog(db)
@@ -44,14 +44,33 @@ export function serve(path: string): void {
     )
   }
   process.once('exit', () => db.close())
-  serveStdio(() => createServer(db), {
+  return db
+}
+
+export function serve(path: string | (() => Promise<string>)): void {
+  const catalog = typeof path === 'string' ? openCatalog(path) : path
+  let pending: Promise<DatabaseSync> | undefined
+
+  function getDb(): Promise<DatabaseSync> {
+    return (pending ??=
+      typeof catalog === 'function'
+        ? catalog()
+            .then(openCatalog)
+            .catch((error: unknown) => {
+              pending = undefined
+              throw error
+            })
+        : Promise.resolve(catalog))
+  }
+
+  serveStdio(() => createServer(getDb), {
     onerror(error): void {
       process.stderr.write(`${error.message}\n`)
     }
   })
 }
 
-function createServer(db: DatabaseSync): McpServer {
+function createServer(getDb: () => Promise<DatabaseSync>): McpServer {
   const server = new McpServer(
     { name: packageInfo.name, version: packageInfo.version },
     {
@@ -88,7 +107,7 @@ function createServer(db: DatabaseSync): McpServer {
         ...page
       })
     },
-    (args): CallToolResult => toolResult(search(db, args))
+    async (args): Promise<CallToolResult> => toolResult(search(await getDb(), args))
   )
 
   server.registerTool(
@@ -103,7 +122,8 @@ function createServer(db: DatabaseSync): McpServer {
         coverage: coverageMode
       })
     },
-    (args): CallToolResult => {
+    async (args): Promise<CallToolResult> => {
+      const db = await getDb()
       if (args.view !== 'full') {
         return toolResult(detail(db, { ...args, view: 'compact' }))
       }
@@ -135,7 +155,7 @@ function createServer(db: DatabaseSync): McpServer {
         ...page
       })
     },
-    (args): CallToolResult => toolResult(relationships(db, args))
+    async (args): Promise<CallToolResult> => toolResult(relationships(await getDb(), args))
   )
 
   server.registerTool(
@@ -151,7 +171,7 @@ function createServer(db: DatabaseSync): McpServer {
         ...page
       })
     },
-    (args): CallToolResult => toolResult(coverage(db, args))
+    async (args): Promise<CallToolResult> => toolResult(coverage(await getDb(), args))
   )
 
   server.registerTool(
@@ -169,7 +189,7 @@ function createServer(db: DatabaseSync): McpServer {
         ...page
       })
     },
-    (args): CallToolResult => toolResult(itemSources(db, args))
+    async (args): Promise<CallToolResult> => toolResult(itemSources(await getDb(), args))
   )
 
   server.registerTool(
@@ -188,7 +208,7 @@ function createServer(db: DatabaseSync): McpServer {
         buyItemIds: z.array(z.string().min(1)).optional().describe('Intermediates to buy as-is')
       })
     },
-    (args): CallToolResult => toolResult(craftingMaterials(db, args))
+    async (args): Promise<CallToolResult> => toolResult(craftingMaterials(await getDb(), args))
   )
 
   server.registerTool(
@@ -203,7 +223,7 @@ function createServer(db: DatabaseSync): McpServer {
         ...page
       })
     },
-    (args): CallToolResult => toolResult(trainerSpells(db, args))
+    async (args): Promise<CallToolResult> => toolResult(trainerSpells(await getDb(), args))
   )
 
   return server

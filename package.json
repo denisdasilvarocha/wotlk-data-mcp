@@ -16,7 +16,6 @@
   },
   "files": [
     "dist/*.mjs",
-    "dist/catalog.sqlite",
     "data/manifest.json",
     "docs/import.md",
     "docs/benchmarks.md",
@@ -34,7 +33,7 @@
     "prepare": "vp config",
     "prepublishOnly": "vp run test:packed",
     "test": "vp test",
-    "test:packed": "vp run build && node tests/packed.mjs"
+    "test:packed": "vp run build && node scripts/restore-catalog.mjs && node tests/packed.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",

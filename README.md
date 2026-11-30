@@ -2,7 +2,7 @@
 
 An offline MCP reference for addon authors and private-server developers working with World of Warcraft 3.3.5a, build 12340.
 
-The repository and npm tarball include the populated SQLite catalog. Query 1,995,625 gameplay, addon API, and static reference records and follow 3,201,817 relationships. Open a record to see its source and locator.
+The SQLite catalog contains 1,995,625 gameplay, addon API, and static reference records and 3,201,817 relationships. Open a record to see its source and locator.
 
 ## Installation
 
@@ -14,9 +14,11 @@ vp run build
 node dist/index.mjs --help
 ```
 
-The build reconstructs `dist/catalog.sqlite` from the checksummed snapshot in `data/`. No game client, source dump, or import command is needed.
+For an npm release, use `npx -y wotlk-data-mcp`. The npm package does not include the database. On the first query, the server downloads the GitHub release asset named `database`, verifies it, and saves it under `$XDG_DATA_HOME/wotlk-data-mcp/releases/` or `~/.local/share/wotlk-data-mcp/releases/`. Later queries work offline.
 
-For an npm release, use `npx -y wotlk-data-mcp`. Installation needs network access. An installed copy answers queries offline.
+For a private repository, set `WOTLK_DATA_GITHUB_TOKEN` in your MCP client's environment. Use a GitHub token with read access to this repository's Contents. If your first query times out, allow more time in your client's tool timeout settings.
+
+To run offline without downloading, set `WOTLK_DATA_DB` or pass `--db PATH` to use an existing catalog. From a checkout, run `node scripts/restore-catalog.mjs` after the build to reconstruct `dist/catalog.sqlite` from the checked-in archive.
 
 ## Configuration
 
@@ -43,11 +45,11 @@ For Oh My Pi, save the following in `.omp/mcp.json`:
 }
 ```
 
-Ask your client to call `get_record` with `{"type":"item","id":"49623"}`. The bundled catalog returns **Shadowmourne**. Use `get_coverage` to see which sources your installation can query.
+Ask your client to call `get_record` with `{"type":"item","id":"49623"}`. The default catalog returns **Shadowmourne**. Use `get_coverage` to see which sources your installation can query.
 
 ## Import
 
-To replace the bundled data with a custom snapshot, use local inputs you have permission to use. A single command builds a new snapshot. Include every source you want in that snapshot.
+To use a custom snapshot instead of the default catalog, import local inputs you have permission to use. Include every source you want in the snapshot.
 
 ```sh
 node dist/index.mjs import \

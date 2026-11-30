@@ -4,7 +4,7 @@ import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -34,7 +34,9 @@ try {
   const installed = join(cwd, 'node_modules', packageName)
   const metadata = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
   const manifest = JSON.parse(readFileSync(join(installed, 'data', 'manifest.json'), 'utf8'))
-  const db = new DatabaseSync(join(installed, 'dist', 'catalog.sqlite'), { readOnly: true })
+  assert(!existsSync(join(installed, 'dist', 'catalog.sqlite')))
+  const catalog = join(projectRoot, 'dist', 'catalog.sqlite')
+  const db = new DatabaseSync(catalog, { readOnly: true })
   try {
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM records').get().n, manifest.records)
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM links').get().n, manifest.relationships)
@@ -48,7 +50,7 @@ try {
   const nodeFlags = offline ? ['--permission', '--allow-fs-read=*'] : []
   const stdio = {
     command: process.execPath,
-    args: [...nodeFlags, bin],
+    args: [...nodeFlags, bin, '--db', catalog],
     cwd,
     env: { XDG_DATA_HOME: cwd }
   }
@@ -129,7 +131,7 @@ try {
 
   const network = offline ? ' with network access denied' : ''
   process.stdout.write(
-    `Packed CLI passed modern and legacy stdio checks, tool discovery, and bundled gameplay and Lua lookups${network}.\n`
+    `Packed CLI passed modern and legacy stdio checks, tool discovery, and gameplay and Lua lookups${network}.\n`
   )
 } finally {
   rmSync(cwd, { recursive: true, force: true })
