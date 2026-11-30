@@ -37,4 +37,3 @@ vp test         # Run unit tests
 ## Verification
 
 - Run `vp check` and `vp test` for code changes. Run `vp run test:packed` to build, install the npm tarball in a temporary directory, and exercise the installed server.
-- For catalog checks and performance budgets, follow [the benchmark procedure](docs/benchmarks.md). For input formats, source revisions, and query behavior, see [the catalog guide](docs/import.md).

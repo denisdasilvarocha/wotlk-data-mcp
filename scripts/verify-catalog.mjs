@@ -5,17 +5,17 @@ import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 
-export const itemLookup = { type: 'item', id: '49623' }
-export const filteredSearch = {
+const itemLookup = { type: 'item', id: '49623' }
+const filteredSearch = {
   types: ['item'],
   filters: { quality: 4, armorSubclass: 4, minRequiredLevel: 78, maxRequiredLevel: 80 },
   limit: 20
 }
 
-export function connectCatalog(cli, mode = { pin: '2026-07-28' }) {
+function connectCatalog(cli) {
   const client = new Client(
     { name: 'wotlk-catalog-check', version: '1.0.0' },
-    { versionNegotiation: { mode } }
+    { versionNegotiation: { mode: { pin: '2026-07-28' } } }
   )
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -46,7 +46,7 @@ export function assertItemLookup({ record }) {
   assert.equal(record.summary.requiredLevel, 80)
 }
 
-export function assertFilteredSearch({ records, nextCursor }) {
+function assertFilteredSearch({ records, nextCursor }) {
   assert.equal(records.length, filteredSearch.limit)
   assert.equal(typeof nextCursor, 'string')
   for (const { type, summary } of records) {
@@ -57,7 +57,7 @@ export function assertFilteredSearch({ records, nextCursor }) {
   }
 }
 
-export function assertSourceInventory(sources) {
+function assertSourceInventory(sources) {
   const clientTables = sources.filter(
     ({ id, status }) => id.startsWith('dbc:') && id.endsWith('.dbc') && status !== 'missing'
   )

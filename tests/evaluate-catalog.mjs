@@ -1,7 +1,4 @@
-import { connectCatalog } from './verify-catalog.mjs'
 import assert from 'node:assert/strict'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 const item = { type: 'item', id: '49623' }
 const name = { query: 'Shadowmourne', types: ['item'] }
@@ -535,7 +532,7 @@ function checkVendorPrice(p) {
   return true
 }
 
-export async function evaluateCatalog(client, rounds = 1, warmups = 0) {
+export async function evaluateCatalog(client) {
   await discover(client)
   await checkPages(client, 'search', craftedPlate, 'records')
   await checkMaterialGaps(client)
@@ -585,16 +582,9 @@ export async function evaluateCatalog(client, rounds = 1, warmups = 0) {
   const loot = await readPage(client, 'get_item_sources', { id, method: 'loot' })
   assert.equal(loot.status, 'unknown')
   assert.deepEqual(loot.sources, [])
-  const measurements = {}
-  const requests = Array.from({ length: rounds + warmups }, (_, round) =>
-    Array.from(probes.keys(), (j) => ({ probe: probes[(j + round) % probes.length], round }))
-  ).flat()
-  await requests.reduce(async (previous, { probe, round }) => {
+  await probes.reduce(async (previous, [label, tool, args, passes]) => {
     await previous
-    const [label, tool, args, passes] = probe
-    const start = performance.now()
     const result = await client.callTool({ name: tool, arguments: args })
-    const ms = performance.now() - start
     if (passes === null) {
       assert.equal(result.isError, true, label)
     } else {
@@ -604,23 +594,5 @@ export async function evaluateCatalog(client, rounds = 1, warmups = 0) {
       assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent, label)
       assert(passes(result.structuredContent), label)
     }
-    if (round >= warmups) {
-      const sample = (measurements[label] ??= {
-        responseBytes: Buffer.byteLength(JSON.stringify(result)),
-        ms: []
-      })
-      sample.ms.push(ms)
-    }
   }, Promise.resolve())
-  return { rounds, warmups, measurements }
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { client, connect } = connectCatalog(process.argv[2])
-  try {
-    await connect()
-    console.log(JSON.stringify(await evaluateCatalog(client, 10, 2), null, 2))
-  } finally {
-    await client.close()
-  }
 }

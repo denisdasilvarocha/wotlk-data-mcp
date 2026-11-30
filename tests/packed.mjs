@@ -1,5 +1,5 @@
-import { evaluateCatalog } from '../scripts/evaluate-catalog.mjs'
 import { assertItemLookup, callTool } from '../scripts/verify-catalog.mjs'
+import { evaluateCatalog } from './evaluate-catalog.mjs'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import assert from 'node:assert/strict'

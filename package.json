@@ -17,8 +17,6 @@
   "files": [
     "dist/*.mjs",
     "data/manifest.json",
-    "docs/import.md",
-    "docs/benchmarks.md",
     "NOTICE"
   ],
   "type": "module",
