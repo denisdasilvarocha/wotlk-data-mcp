@@ -32,7 +32,7 @@ vp test         # Run unit tests
 
 - GitHub Releases serve the checksummed default database. To reconstruct it locally, run `node scripts/restore-catalog.mjs` after the build. Use authorized inputs for custom imports and write the output outside the package. Each import replaces the whole snapshot, so supply every source you want to keep.
 - The CLI selects `--db`, `WOTLK_DATA_DB`, an existing user snapshot, or the release snapshot in that order. Restart connected clients after replacing a snapshot.
-- Regenerate `src/dbc-layouts.json` with `scripts/compile-dbc-layouts.py` using the WoWDBDefs revision pinned in the script. Preserve the attribution in [NOTICE](NOTICE).
+- Regenerate `src/dbc-layouts.json` with `scripts/compile-dbc-layouts.py` using the WoWDBDefs revision pinned in the script.
 
 ## Verification
 
