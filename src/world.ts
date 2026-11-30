@@ -178,24 +178,33 @@ export async function parseWorldDump(
 }
 
 async function* dumpLines(path: string, hash: Hash): AsyncGenerator<string> {
+  const maxLineBytes = 2 * 1024 * 1024
   const decoder = new TextDecoder('utf-8', { fatal: true })
   const chunks: AsyncIterable<Buffer> = createReadStream(path)
   let pending = ''
+  let pendingBytes = 0
 
   for await (const chunk of chunks) {
     hash.update(chunk)
-    const text = decoder.decode(chunk, { stream: true })
     let start = 0
-    let end = text.indexOf('\n')
+    let end = chunk.indexOf(0x0a)
     while (end !== -1) {
-      yield pending + text.slice(start, end)
+      if (pendingBytes + end - start > maxLineBytes) {
+        throw new Error('The world dump contains an oversized SQL line')
+      }
+      const text = decoder.decode(chunk.subarray(start, end + 1), { stream: true })
+      yield pending + text.slice(0, -1)
       pending = ''
+      pendingBytes = 0
       start = end + 1
-      end = text.indexOf('\n', start)
+      end = chunk.indexOf(0x0a, start)
     }
-    pending += text.slice(start)
-    if (pending.length > 2 * 1024 * 1024) {
+    pendingBytes += chunk.length - start
+    if (pendingBytes > maxLineBytes) {
       throw new Error('The world dump contains an oversized SQL line')
+    }
+    if (start < chunk.length) {
+      pending += decoder.decode(start === 0 ? chunk : chunk.subarray(start), { stream: true })
     }
   }
 

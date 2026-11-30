@@ -184,6 +184,14 @@ describe('catalog navigation', () => {
       toId: '1',
       source: 'fixture'
     })
+    writer.link({
+      fromType: 'quest',
+      fromId: '1',
+      relation: 'choice-reward',
+      toType: 'item',
+      toId: '1',
+      source: 'fixture'
+    })
 
     expect(relationships(db, { type: 'Quests', id: '1', relation: 'rewrad' })).toMatchObject({
       links: [],
@@ -195,5 +203,12 @@ describe('catalog navigation', () => {
         .suggestions
     ).toBeUndefined()
     expect(relationships(db, { type: 'quest', id: '1', relation: 'reward' }).links).toHaveLength(1)
+    expect(
+      relationships(db, { type: 'quest', id: '1', relation: ' Choice_Reward ' })
+    ).toMatchObject({
+      links: [],
+      relationshipStatus: 'unknown',
+      suggestions: { relation: ['choice-reward'] }
+    })
   })
 })

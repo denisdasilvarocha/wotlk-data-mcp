@@ -226,6 +226,50 @@ describe('NPC gameplay locations', () => {
     expect(npcFacts(db, record)?.spawns[0]?.zoneMapStatus).toBe('ambiguous-zone')
   })
 
+  it('leaves projections ambiguous when a nearby point of interest matches multiple bounds', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    const record = npc(writer)
+    dbc(writer, 'area', '12', 'Elwynn', { ParentAreaID: 0, ContinentID: 0 })
+    dbc(writer, 'area', '1519', 'Stormwind', { ParentAreaID: 0, ContinentID: 0, Flags: 0x108 })
+    bounds(writer, '12', 'Elwynn')
+    bounds(writer, '1519', 'Stormwind')
+    dbc(writer, 'world-map-area', '13', 'Elwynn alternate', {
+      MapID: 0,
+      AreaID: 12,
+      LocLeft: 900,
+      LocRight: 0,
+      LocTop: 300,
+      LocBottom: 0
+    })
+    dbc(writer, 'area-poi', '7', 'Goldshire', { AreaID: 12, ContinentID: 0, Pos: [103, 804, 55] })
+    const spawn = createWorldRowWriter(writer)
+    spawn('creature', {
+      guid: 24,
+      id: 1,
+      map: 0,
+      zoneId: 0,
+      areaId: 0,
+      position_x: 100,
+      position_y: 800,
+      position_z: 55
+    })
+
+    const location = npcFacts(db, record)?.spawns[0]
+    expect(location).toMatchObject({
+      zone: undefined,
+      zoneMapStatus: 'ambiguous-zone',
+      zoneMapCandidateCount: 3,
+      otherZoneMaps: [
+        { zoneId: 12, worldMapAreaId: '12' },
+        { zoneId: 12, worldMapAreaId: '13' },
+        { zoneId: 1519, worldMapAreaId: '1519' }
+      ]
+    })
+    expect(location?.zoneMapInference).toBeUndefined()
+    expect(location?.estimatedZoneMap).toBeUndefined()
+  })
+
   it('estimates a city map with a documented default floor and limits large spawn lists', () => {
     using db = new DatabaseSync(':memory:')
     const writer = createWriter(db)

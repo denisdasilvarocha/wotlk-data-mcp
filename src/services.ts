@@ -1,4 +1,11 @@
-import { directFilters, lootPaths, sourceDomains } from './acquisition.ts'
+import {
+  derivedVendorSales,
+  directFilters,
+  lootPaths,
+  saleCursorPosition,
+  saleCursorValue,
+  sourceDomains
+} from './acquisition.ts'
 import { npcFacts } from './gameplay-location.ts'
 import {
   coverage,
@@ -70,6 +77,7 @@ interface DirectSource {
   owner: Entity
   ownerEvidence: Evidence
   detail: Record<string, unknown>
+  event?: Entity
   location?: ReturnType<typeof sellerLocation>
   price?: VendorPrice
 }
@@ -209,7 +217,7 @@ function lootRows(
 function directRows(
   db: DatabaseSync,
   id: string,
-  method: DirectSource['method'],
+  method: Exclude<DirectSource['method'], 'vendor'>,
   scope: string,
   cursor: string | undefined,
   take: number
@@ -217,7 +225,7 @@ function directRows(
   const anchor = cursor === undefined ? 0 : cursorId(decodeCursor(cursor, scope, 1)[0])
   const rows = db
     .prepare(`
-    SELECT * FROM links INDEXED BY links_to
+    SELECT *, '' AS sale_key FROM links INDEXED BY links_to
     WHERE to_type = 'item' AND to_id = ? AND link_id ${cursor === undefined ? '>' : '>='} ?
       AND ${directFilters[method]}
     ORDER BY link_id LIMIT ?
@@ -229,7 +237,40 @@ function directRows(
   return rows
 }
 
-function sellerLocation(db: DatabaseSync, owner: Entity): ReturnType<typeof npcFacts> {
+function vendorRows(
+  db: DatabaseSync,
+  id: string,
+  scope: string,
+  cursor: string | undefined,
+  take: number
+): Row[] {
+  const position = cursor === undefined ? undefined : decodeCursor(cursor, scope, 1)[0]
+  const anchor =
+    position === undefined ? { $linkId: 1, $saleKey: '' } : saleCursorPosition(position)
+  const rows = db
+    .prepare(`
+      SELECT * FROM (
+        SELECT *, '' AS sale_key FROM links INDEXED BY links_to
+        WHERE to_type = 'item' AND to_id = $id AND link_id >= $linkId AND ${directFilters.vendor}
+        UNION ALL SELECT * FROM (${derivedVendorSales('item')})
+      )
+      WHERE (link_id, sale_key) >= ($linkId, $saleKey)
+      ORDER BY link_id, sale_key LIMIT $limit
+    `)
+    .all({ $id: id, ...anchor, $limit: take + (position === undefined ? 0 : 1) })
+  if (position !== undefined) {
+    const last = rows.shift()
+    if (saleCursorValue(last?.link_id, last?.sale_key) !== position) {
+      throw new Error('Invalid cursor for this catalog')
+    }
+  }
+  return rows
+}
+
+function sellerLocation(
+  db: DatabaseSync,
+  owner: Pick<Entity, 'type' | 'id'>
+): ReturnType<typeof npcFacts> {
   const facts = npcFacts(db, owner, 1)
   if (!facts) {
     return undefined
@@ -457,7 +498,9 @@ export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSource
     const rows =
       method === 'loot'
         ? lootRows(db, id, scope, cursor, take)
-        : directRows(db, id, method, scope, cursor, take)
+        : method === 'vendor'
+          ? vendorRows(db, id, scope, cursor, take)
+          : directRows(db, id, method, scope, cursor, take)
     cursor = undefined
     for (const row of rows) {
       if (page.length === limit) {
@@ -470,7 +513,7 @@ export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSource
                 String(last.row.owner_id),
                 String(last.row.difficulty_id)
               )
-            : encodeCursor(last.scope, String(last.row.link_id))
+            : encodeCursor(last.scope, saleCursorValue(last.row.link_id, last.row.sale_key))
         nextCursor = allScope === undefined ? inner : encodeCursor(allScope, last.method, inner)
         break
       }
@@ -514,6 +557,12 @@ export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSource
         detail
       }
       if (method === 'vendor') {
+        const eventId = text(detail.eventId)
+        const spawnId = text(detail.spawnId)
+        if (eventId !== null) {
+          source.event = entity(record.get('world-event', eventId), 'world-event', eventId)
+          source.kind = 'event-vendor'
+        }
         if (priceRecord) {
           const costId = number(detail.extendedCostId)
           let price = prices.get(costId)
@@ -523,10 +572,12 @@ export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSource
           }
           source.price = price
         }
-        let location = locations.get(ownerId)
+        const place = spawnId === null ? owner : { type: 'npc-spawn', id: spawnId }
+        const key = `${place.type}:${place.id}`
+        let location = locations.get(key)
         if (!location) {
-          location = sellerLocation(db, owner)
-          locations.set(ownerId, location)
+          location = sellerLocation(db, place)
+          locations.set(key, location)
         }
         source.location = location
       }

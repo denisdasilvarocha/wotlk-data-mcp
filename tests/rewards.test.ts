@@ -198,6 +198,27 @@ function criterion(
   })
 }
 
+it.each([
+  [54, 'perform-emote', 'emotes-text'],
+  [69, 'be-spell-target', 'spell']
+] as const)('links achievement criterion type %s as %s to %s', (type, relation, targetType) => {
+  using db = new DatabaseSync(':memory:')
+  const writer = createWriter(db)
+  const fields = { Type: type, Asset_ID: 123, Quantity: 2 }
+  const record = add(writer, 'achievement-criteria', '1', 'Criterion', fields)
+  add(writer, targetType, '123', 'Target', {})
+  writeDbcLinks('Achievement_Criteria', record.id, fields, record.source, writer)
+
+  const links = db.prepare(`
+    SELECT relation, to_type, to_id, json_extract(detail, '$.criteriaType') AS criteriaType,
+      json_extract(detail, '$.quantity') AS quantity
+    FROM links WHERE from_type = 'achievement-criteria' AND from_id = ?
+  `)
+  expect(links.all(record.id)).toEqual([
+    { relation, to_type: targetType, to_id: '123', criteriaType: type, quantity: 2 }
+  ])
+})
+
 it('links achievements by ID and exposes summed faction-specific zone progress', () => {
   using db = new DatabaseSync(':memory:')
   const writer = createWriter(db)

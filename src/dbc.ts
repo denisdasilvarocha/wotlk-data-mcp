@@ -459,11 +459,14 @@ function writeReferences(
     }
     const fieldValue = fields[field.name]
     const values = Array.isArray(fieldValue) ? fieldValue : [fieldValue]
-    const zeroMap =
-      toType === 'map' &&
-      ['Continent', 'ContinentID', 'MapID', 'CorpseMapID', 'DisplayMapID'].includes(field.name)
+    const allowsZero =
+      (toType === 'map' &&
+        ['Continent', 'ContinentID', 'MapID', 'CorpseMapID', 'DisplayMapID'].includes(
+          field.name
+        )) ||
+      (layout.table === 'Item' && field.name === 'ClassID')
     for (const [index, value] of values.entries()) {
-      if (typeof value === 'number' && (value > 0 || (zeroMap && value === 0))) {
+      if (typeof value === 'number' && (value > 0 || (allowsZero && value === 0))) {
         writer.link({
           fromType: layout.type,
           fromId: id,
@@ -525,7 +528,7 @@ function readRows(
       nameFields[layout.table] ?? ['Name_lang', 'Name', 'DisplayName_lang', 'Title_lang']
     )
     const name = (relatedName ?? fieldName).trim() || `${layout.table} #${id}`
-    tableNames?.set(Number(id), name)
+    tableNames?.set(Number(id), layout.table === 'HolidayDescriptions' ? fieldName.trim() : name)
     if (layout.table === 'SummonProperties') {
       summonProperties.set(Number(id), fields)
     }

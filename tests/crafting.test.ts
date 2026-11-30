@@ -295,6 +295,30 @@ test('distinguishes a broken spell reference from a shopping-list leaf', () => {
   })
 })
 
+test('uses explicit recipe choices despite missing evidence for another candidate', () => {
+  using db = new DatabaseSync(':memory:')
+  const { link, recipe } = fixture(db, [1, 2])
+  link('spell', 10, 'creates-item', 'item', 1)
+  link('skill-line-ability', 10, 'spell', 'spell', 10)
+  link('skill-line-ability', 10, 'skill-line', 'skill-line', 197)
+  recipe(11, 1, [[2, 3]])
+
+  expect(craftingMaterials(db, { id: '1' }).issues).toEqual([
+    { code: 'missing-spell-evidence', itemId: '1', spellId: '10' }
+  ])
+  expect(craftingMaterials(db, { id: '1', recipeChoices: { 1: '11' } })).toMatchObject({
+    status: 'complete',
+    crafts: [{ spell: { id: '11' } }],
+    shoppingList: [{ item: { id: '2' }, quantity: 3 }]
+  })
+  expect(craftingMaterials(db, { id: '1', recipeChoices: { 1: '10' } }).issues).toEqual([
+    { code: 'missing-spell-evidence', itemId: '1', spellId: '10' }
+  ])
+  expect(craftingMaterials(db, { id: '1', recipeChoices: { 1: '99' } }).issues).toMatchObject([
+    { code: 'invalid-recipe-choice', itemId: '1', spells: [{ id: '11' }] }
+  ])
+})
+
 test('bounded expansion reports an incomplete plan, not a truncated total', () => {
   using db = new DatabaseSync(':memory:')
   const ids = Array.from({ length: 257 }, (_, i) => i + 1)

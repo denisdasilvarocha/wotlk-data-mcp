@@ -1,4 +1,13 @@
-import { directFilters, lootPaths, sourceDomains } from './acquisition.ts'
+import {
+  derivedVendorSales,
+  directFilters,
+  directVendorItemPredicate,
+  lootPaths,
+  saleCursorPosition,
+  saleCursorValue,
+  sourceDomains,
+  vendorItemPredicate
+} from './acquisition.ts'
 import { createHash } from 'node:crypto'
 
 import type { CatalogLink, CatalogRecord, Source } from './catalog-types.ts'
@@ -190,6 +199,23 @@ const recordTypesQuery = `
   SELECT type FROM record_types WHERE type IS NOT NULL
 `
 
+// Skip directly to the next type in each index, rather than scanning every link.
+const linkTypesQuery = `
+  WITH RECURSIVE from_types(type) AS (
+    SELECT min(from_type) FROM links INDEXED BY links_from
+    UNION ALL
+    SELECT (SELECT min(from_type) FROM links INDEXED BY links_from WHERE from_type > ft.type)
+    FROM from_types ft WHERE ft.type IS NOT NULL
+  ), to_types(type) AS (
+    SELECT min(to_type) FROM links INDEXED BY links_to
+    UNION ALL
+    SELECT (SELECT min(to_type) FROM links INDEXED BY links_to WHERE to_type > tt.type)
+    FROM to_types tt WHERE tt.type IS NOT NULL
+  )
+  SELECT type FROM from_types WHERE type IS NOT NULL
+  UNION SELECT type FROM to_types WHERE type IS NOT NULL
+`
+
 export function stringArg(value: unknown, label: string, max = 256): string {
   if (
     typeof value !== 'string' ||
@@ -347,7 +373,7 @@ function similarTerms(term: string, choices: string[]): string[] {
   return choices
     .filter((choice) => Math.abs(term.length - choice.length) <= maxDistance)
     .map((choice) => ({ choice, distance: editDistance(term, choice) }))
-    .filter(({ distance }) => distance > 0 && distance <= maxDistance)
+    .filter(({ distance }) => distance <= maxDistance)
     .toSorted(
       (left, right) =>
         left.distance - right.distance || left.choice.localeCompare(right.choice, 'en')
@@ -367,7 +393,8 @@ function suggestTypes(
     ...new Set(
       [
         ...db.prepare('SELECT DISTINCT type FROM source_types').all(),
-        ...db.prepare(recordTypesQuery).all()
+        ...db.prepare(recordTypesQuery).all(),
+        ...db.prepare(linkTypesQuery).all()
       ].map((row) => textColumn(row, 'type'))
     )
   ]
@@ -431,6 +458,12 @@ function lookupCoverage(
         domains.set(type, { type, status: 'loaded' })
       }
       loaded.add(type)
+    }
+    for (const row of db.prepare(linkTypesQuery).all()) {
+      const type = textColumn(row, 'type')
+      if (!domains.has(type)) {
+        domains.set(type, { type, status: 'missing' })
+      }
     }
   }
   const hasRecords = db.prepare('SELECT 1 FROM records WHERE type = ? LIMIT 1')
@@ -581,7 +614,9 @@ function configureFilters(
     if (key === 'acquisitionMethod') {
       if (value === 'loot') {
         acquisitionCondition = `EXISTS (${lootPaths('r.id')} SELECT 1 FROM owners)`
-      } else if (value === 'craft' || value === 'vendor' || value === 'quest') {
+      } else if (value === 'vendor') {
+        acquisitionCondition = vendorItemPredicate
+      } else if (value === 'craft' || value === 'quest') {
         acquisitionCondition = `EXISTS (SELECT 1 FROM links WHERE to_type = 'item' AND to_id = r.id AND ${directFilters[value]})`
       } else {
         throw new Error('acquisitionMethod must be craft, vendor, quest, or loot')
@@ -801,7 +836,10 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
     'search',
     query,
     types,
-    conditions,
+    // Keep positions from direct-only vendor searches valid after adding seasonal stock.
+    conditions.map((condition) =>
+      condition === vendorItemPredicate ? directVendorItemPredicate : condition
+    ),
     values,
     ...(match === 'contains' ? [] : [match])
   ])
@@ -974,6 +1012,27 @@ function relationshipFilters(args: RelationshipArgs): RelationshipFilters {
   }
 }
 
+function relationshipRows(
+  filters: RelationshipFilters,
+  { allRelations = false, paginated = false } = {}
+): string {
+  const predicate = allRelations ? filters.endpoint : filters.predicate
+  const raw = `SELECT l.*, '' AS sale_key FROM links l WHERE ${predicate}${
+    paginated ? ' AND l.link_id >= $linkId' : ''
+  }`
+  if (!allRelations && filters.relation !== undefined && filters.relation !== 'sells') {
+    return raw
+  }
+  const { type, direction } = filters
+  if (
+    (type === 'item' && direction !== 'outgoing') ||
+    ((type === 'npc' || type === 'npc-spawn') && direction !== 'incoming')
+  ) {
+    return `${raw} UNION ALL SELECT * FROM (${derivedVendorSales(type)})`
+  }
+  return raw
+}
+
 function relationshipContext(
   db: DatabaseSync,
   filters: RelationshipFilters,
@@ -981,7 +1040,7 @@ function relationshipContext(
   coverageMode: CoverageMode,
   firstPage: boolean
 ): RelationshipContext {
-  const { type, id, relation, endpoint, endpointBindings } = filters
+  const { type, id, relation, endpointBindings } = filters
   const context = lookupCoverage(db, {
     types: [...new Set([type, ...relatedTypes])],
     coverage: coverageMode
@@ -989,9 +1048,14 @@ function relationshipContext(
   const suggestions =
     relation !== undefined && relatedTypes.length === 0 && firstPage
       ? similarTerms(
-          relation.toLowerCase().replaceAll(/[\s_]+/g, '-'),
+          relation
+            .trim()
+            .toLowerCase()
+            .replaceAll(/[\s_]+/g, '-'),
           db
-            .prepare(`SELECT DISTINCT l.relation FROM links l WHERE ${endpoint}`)
+            .prepare(
+              `SELECT DISTINCT l.relation FROM (${relationshipRows(filters, { allRelations: true })}) l`
+            )
             .all(endpointBindings)
             .map((row) => textColumn(row, 'relation'))
         )
@@ -1024,8 +1088,9 @@ export function relationships(
   args: RelationshipArgs
 ): RelationshipSummary | RelationshipResult {
   const filters = relationshipFilters(args)
-  const { type, id, direction, relation, isOutgoing, predicate, bindings } = filters
+  const { type, id, direction, relation, isOutgoing, bindings } = filters
   const view = args.view ?? 'detail'
+  const matchedRows = relationshipRows(filters, { paginated: view === 'detail' })
   if (view === 'summary') {
     if (args.limit !== undefined || args.cursor !== undefined) {
       throw new Error('Summary view does not accept limit or cursor')
@@ -1035,7 +1100,7 @@ export function relationships(
       SELECT ${isOutgoing} AS outgoing, l.relation,
         CASE WHEN ${isOutgoing} THEN l.to_type ELSE l.from_type END AS related_type,
         count(*) AS count
-      FROM links l WHERE ${predicate}
+      FROM (${matchedRows}) l
       GROUP BY outgoing, l.relation, related_type ORDER BY outgoing, l.relation, related_type
     `)
       .all(bindings)
@@ -1062,22 +1127,14 @@ export function relationships(
   const limit = pageSize(args.limit)
   const scope = cursorScope(['relationships', type, id, direction, relation])
   const position = args.cursor === undefined ? undefined : decodeCursor(args.cursor, scope, 1)[0]
-  const linkId = position === undefined ? 0 : Number(position)
-  if (
-    position !== undefined &&
-    (!Number.isSafeInteger(linkId) ||
-      linkId < 1 ||
-      String(linkId) !== position ||
-      !db
-        .prepare(`SELECT 1 FROM links l WHERE ${predicate} AND l.link_id = $linkId`)
-        .get({ ...bindings, $linkId: linkId }))
-  ) {
-    throw new Error('Invalid cursor for this catalog')
-  }
+  const anchor =
+    position === undefined ? { $linkId: 1, $saleKey: '' } : saleCursorPosition(position)
   const rows = db
     .prepare(`
-    SELECT l.*, ${isOutgoing} AS outgoing, r.type, r.id, r.name, r.summary, origin.locator
-    FROM links l
+    SELECT l.*, ${isOutgoing} AS outgoing, r.type, r.id, r.name, r.summary,
+      coalesce(CASE WHEN l.relation = 'sells' THEN json_extract(l.detail, '$.locator') END,
+        origin.locator) AS locator
+    FROM (${matchedRows}) l
     LEFT JOIN records r ON (
       r.type = CASE WHEN ${isOutgoing} THEN l.to_type ELSE l.from_type END AND
       r.id = CASE WHEN ${isOutgoing} THEN l.to_id ELSE l.from_id END
@@ -1085,10 +1142,16 @@ export function relationships(
     LEFT JOIN records origin ON (l.relation = 'creates-item' OR (l.relation = 'reagent' AND l.source = 'dbc:Spell.dbc'))
       AND l.from_type = 'spell' AND (origin.type, origin.id) = (l.from_type, l.from_id)
       AND origin.source = l.source
-    WHERE ${predicate} AND l.link_id > $linkId
-    ORDER BY l.link_id LIMIT $limit
+    WHERE (l.link_id, l.sale_key) >= ($linkId, $saleKey)
+    ORDER BY l.link_id, l.sale_key LIMIT $limit
   `)
-    .all({ ...bindings, $linkId: linkId, $limit: limit + 1 })
+    .all({ ...bindings, ...anchor, $limit: limit + (position === undefined ? 1 : 2) })
+  if (position !== undefined) {
+    const last = rows.shift()
+    if (saleCursorValue(last?.link_id, last?.sale_key) !== position) {
+      throw new Error('Invalid cursor for this catalog')
+    }
+  }
   const page = rows.slice(0, limit)
   const context = relationshipContext(
     db,
@@ -1119,7 +1182,9 @@ export function relationships(
   const last = rows[limit - 1]
   return {
     links,
-    ...(rows.length > limit ? { nextCursor: encodeCursor(scope, String(last.link_id)) } : {}),
+    ...(rows.length > limit && {
+      nextCursor: encodeCursor(scope, saleCursorValue(last.link_id, last.sale_key))
+    }),
     ...context
   }
 }

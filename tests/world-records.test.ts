@@ -487,3 +487,81 @@ test('retains the source factions of item conversions and the race mask on level
     }
   )
 })
+
+test('uses the lock ID and not the start-open flag on doors and buttons', () => {
+  withWorldRows(
+    [
+      ['gameobject_template', { entry: 1, type: 0, Data0: 0, Data1: 31 }],
+      ['gameobject_template', { entry: 2, type: 1, Data0: 1, Data1: 32 }],
+      ['gameobject_template', { entry: 3, type: 0, Data0: 1, Data1: 0 }]
+    ],
+    (db) => {
+      expect(
+        relationships(db, { type: 'game-object', id: '1', relation: 'lock' }).links
+      ).toMatchObject([{ toType: 'lock', toId: '31' }])
+      expect(
+        relationships(db, { type: 'game-object', id: '2', relation: 'lock' }).links
+      ).toMatchObject([{ toType: 'lock', toId: '32' }])
+      expect(relationships(db, { type: 'game-object', id: '3', relation: 'lock' }).links).toEqual(
+        []
+      )
+    }
+  )
+})
+
+test('links options to the default gossip menu without linking absent action menus', () => {
+  withWorldRows(
+    [
+      ['gossip_menu_option', { MenuID: 0, OptionID: 0, ActionMenuID: 0 }],
+      ['gossip_menu_option', { MenuID: 7, OptionID: 0, ActionMenuID: 8 }]
+    ],
+    (db) => {
+      expect(
+        relationships(db, { type: 'gossip-menu', id: '0', relation: 'option' }).links
+      ).toMatchObject([{ toType: 'gossip-option', toId: '0:0', targetAvailable: true }])
+      expect(
+        relationships(db, { type: 'gossip-menu', id: '0', relation: 'opens-menu' }).links
+      ).toEqual([])
+      expect(
+        relationships(db, { type: 'gossip-menu', id: '7', relation: 'option' }).links
+      ).toMatchObject([{ toType: 'gossip-option', toId: '7:0', targetAvailable: true }])
+      expect(
+        relationships(db, { type: 'gossip-option', id: '7:0', relation: 'opens-menu' }).links
+      ).toMatchObject([{ toType: 'gossip-menu', toId: '8' }])
+    }
+  )
+})
+
+test('expands starting-item wildcard races and classes independently', () => {
+  const races = ['1', '2', '3', '4', '5', '6', '7', '8', '10', '11']
+  const classes = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '11']
+  withWorldRows(
+    [
+      ['playercreateinfo_item', { race: 0, class: 0, itemid: 10, amount: -1 }],
+      ['playercreateinfo_item', { race: 0, class: 1, itemid: 11, amount: 1 }],
+      ['playercreateinfo_item', { race: 2, class: 0, itemid: 12, amount: 1 }],
+      ['playercreateinfo_item', { race: 2, class: 1, itemid: 13, amount: 1 }]
+    ],
+    (db) => {
+      const assignments = [
+        { id: '0:0:10', race: races, class: classes },
+        { id: '0:1:11', race: races, class: ['1'] },
+        { id: '2:0:12', race: ['2'], class: classes },
+        { id: '2:1:13', race: ['2'], class: ['1'] }
+      ]
+      for (const assignment of assignments) {
+        for (const relation of ['race', 'class'] as const) {
+          const { links } = relationships(db, {
+            type: 'starting-item',
+            id: assignment.id,
+            relation
+          })
+          expect(links.map(({ toId }) => toId)).toEqual(assignment[relation])
+        }
+      }
+      expect(
+        detail(db, { type: 'starting-item', id: '0:0:10', view: 'full' }).record?.detail
+      ).toMatchObject({ race: 0, class: 0, amount: -1 })
+    }
+  )
+})

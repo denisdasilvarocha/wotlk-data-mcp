@@ -112,7 +112,7 @@ test('distinguishes other loot kinds and preserves unnamed owners', () => {
   write('spell_loot_template', lootRow(100, 55))
   write('reference_loot_template', lootRow(100, 55))
 
-  const { sources } = itemSources(db, { id: '55' })
+  const { sources, coverage } = itemSources(db, { id: '55' })
   expect(sources.map(({ kind, owner }) => [kind, owner.type, owner.id])).toEqual([
     ['disenchanting', 'item', '80'],
     ['pickpocketing', 'npc', '40'],
@@ -128,6 +128,15 @@ test('distinguishes other loot kinds and preserves unnamed owners', () => {
     name: null,
     evidence: null
   })
+  expect(coverage.domains).toEqual(
+    expect.arrayContaining([
+      { type: 'npc', status: 'loaded' },
+      { type: 'game-object', status: 'missing' },
+      { type: 'area', status: 'missing' },
+      { type: 'mail-template', status: 'missing' },
+      { type: 'spell', status: 'missing' }
+    ])
+  )
   expect(itemSources(db, { id: '55', method: 'craft' })).toMatchObject({
     status: 'unknown',
     sources: []
@@ -273,6 +282,48 @@ test('pages loot, sellers, crafting effects and quest rewards without losing the
     status: 'unknown',
     sources: []
   })
+})
+
+test('keeps inherited vendor prices and stock provenance while locating the actual seller', () => {
+  using db = new DatabaseSync(':memory:')
+  const write = createWorldRowWriter(createWriter(db))
+  write('item_template', { entry: 55, name: 'Compass', BuyPrice: 350 })
+  write('creature_template', { entry: 41, name: 'Traveling Merchant' })
+  write('npc_vendor', { entry: 40, item: 55, ExtendedCost: 0, maxcount: 2, incrtime: 30 })
+  write('npc_vendor', { entry: 41, item: -40, ExtendedCost: 0 })
+  write('creature', { guid: 84, id: 41, map: 1, position_x: 10, position_y: 20, position_z: 30 })
+
+  const args = { id: '55', method: 'all', limit: 1 } as const
+  const first = itemSources(db, args)
+  expect(first.sources.map(({ owner }) => owner.id)).toEqual(['40'])
+  expect(first.nextCursor).toBeDefined()
+  const second = itemSources(db, { ...args, cursor: first.nextCursor })
+  expect(second.nextCursor).toBeUndefined()
+  expect(second.sources).toMatchObject([
+    {
+      owner: { id: '41', name: 'Traveling Merchant' },
+      ownerEvidence: {
+        source: 'tdb:npc_vendor',
+        locator: 'npc_vendor[entry=40,item=55,ExtendedCost=0]'
+      },
+      detail: {
+        stockId: '40:55:0',
+        stockOwnerId: '40',
+        stockPath: [
+          {
+            fromId: '41',
+            toId: '40',
+            source: 'tdb:npc_vendor',
+            locator: 'npc_vendor[entry=41,item=-40,ExtendedCost=0]'
+          }
+        ],
+        maxCount: 2,
+        restockSeconds: 30
+      },
+      price: { moneyCopper: 350, extendedCostId: 0 },
+      location: { spawnCount: 1, spawns: [{ spawnId: '84', world: { x: 10, y: 20, z: 30 } }] }
+    }
+  ])
 })
 
 test('filters trainer lessons by learned spell, rank text, or cast spell', () => {

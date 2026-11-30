@@ -11,6 +11,10 @@ from pathlib import Path
 
 BUILD = (3, 3, 5, 12340)
 REVISION = "8308f39154b540e71e7e6e896be1ae28261f4e8c"
+UNSIGNED_COLORS = {
+    "PowerDisplay": {"Red", "Green", "Blue"},
+    "SpellChainEffects": {"Alpha", "Red", "Green", "Blue"},
+}
 
 
 def includes_build(line):
@@ -53,6 +57,11 @@ def layout(path):
         kind, foreign, unverified = columns[name]
         if annotation not in (None, "id") or width not in (None, "8", "32"):
             raise ValueError(f"{path.name}: unsupported WDBC field {line}")
+        # WoWDBDefs shares these annotations across builds; use Wrath's types.
+        if foreign == "SoundKit::ID":
+            foreign = "SoundEntries::ID"
+        if width == "8" and name in UNSIGNED_COLORS.get(path.stem, ()):
+            unsigned = "u"
         if width:
             code = ("u" if unsigned else "i") + width
         else:

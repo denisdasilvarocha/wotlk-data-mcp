@@ -85,4 +85,28 @@ describe('TrinityCore world dump', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  it.each([
+    { suffix: '\n', extraBytes: 0, error: /SHA-256 does not match/ },
+    { suffix: '\n', extraBytes: 1, error: /oversized SQL line/ },
+    { suffix: '', extraBytes: 1, error: /oversized SQL line/ }
+  ])(
+    'checks the SQL byte limit with $extraBytes extra bytes and LF "$suffix"',
+    async ({ suffix, extraBytes, error }) => {
+      const dir = await mkdtemp(join(tmpdir(), 'wotlk-world-test-'))
+      const path = join(dir, 'TDB_full_world_335.26091_2026_09_09.sql')
+      const writer = {
+        record: vi.fn<CatalogWriter['record']>(),
+        link: vi.fn<CatalogWriter['link']>(),
+        source: vi.fn<CatalogWriter['source']>()
+      }
+      try {
+        // The first LF leaves the end of the long line in a later stream chunk.
+        await writeFile(path, `\n--${'x'.repeat(2 * 1024 * 1024 - 4 + extraBytes)}é${suffix}`)
+        await expect(importWorld(path, writer)).rejects.toThrow(error)
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    }
+  )
 })

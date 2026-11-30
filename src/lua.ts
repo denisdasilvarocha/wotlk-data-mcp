@@ -369,7 +369,7 @@ export function importLua(directory: string, writer: CatalogWriter): void {
     purpose: 'Build-12340 corroboration of GetItemInfo call sites',
     status: 'loaded',
     rows: 2,
-    types: []
+    types: ['lua-function']
   })
   writer.source({
     id: unitFrameSource,
@@ -381,7 +381,7 @@ export function importLua(directory: string, writer: CatalogWriter): void {
     purpose: 'Build-12340 corroboration of event registration and widget method use',
     status: 'loaded',
     rows: 2,
-    types: []
+    types: ['lua-event', 'lua-method']
   })
   writeFunctions(functions.rows, writer)
   writeEvents(events.rows, writer)

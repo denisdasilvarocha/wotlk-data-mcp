@@ -284,9 +284,10 @@ function writeGameObject(evidence: RowEvidence): void {
     linkLoot(evidence, 'game-object', id, 'loot', 'gameobject_loot_template', row.Data1)
     link('game-object', id, 'lock', 'lock', type === 3 ? row.Data0 : row.Data4)
   }
+  if (type === 0 || type === 1) {
+    link('game-object', id, 'lock', 'lock', row.Data1)
+  }
   if (
-    type === 0 ||
-    type === 1 ||
     type === 2 ||
     type === 6 ||
     type === 10 ||
@@ -723,18 +724,22 @@ const tableDefinitions: Readonly<Record<string, TableDefinition>> = {
     ),
     types: ['gossip-menu']
   },
-  gossip_menu_option: stagedRow(
+  gossip_menu_option: entity(
     'gossip-option',
     'Gossip options, text, action menus and map markers',
     ['MenuID', 'OptionID'],
-    ['gossip-menu', 'MenuID', 'option'],
-    [
-      ['OptionBroadcastTextID', 'broadcast-text', 'broadcast-text'],
-      ['BoxBroadcastTextID', 'broadcast-text', 'confirmation-text'],
-      ['ActionMenuID', 'gossip-menu', 'opens-menu'],
-      ['ActionPoiID', 'point-of-interest', 'map-marker']
-    ],
-    ['OptionText']
+    {
+      names: ['OptionText'],
+      refs: [
+        ['OptionBroadcastTextID', 'broadcast-text', 'broadcast-text'],
+        ['BoxBroadcastTextID', 'broadcast-text', 'confirmation-text'],
+        ['ActionMenuID', 'gossip-menu', 'opens-menu'],
+        ['ActionPoiID', 'point-of-interest', 'map-marker']
+      ],
+      write({ id, row, link }) {
+        link('gossip-menu', row.MenuID === 0 ? '0' : row.MenuID, 'option', 'gossip-option', id)
+      }
+    }
   ),
   creature_text: stagedRow(
     'npc-dialogue',
@@ -1113,8 +1118,21 @@ const tableDefinitions: Readonly<Record<string, TableDefinition>> = {
     ['race', 'class', 'itemid'],
     {
       refs: [['itemid', 'item', 'item']],
-      write(evidence) {
-        classRaceLinks(evidence, 'starting-item')
+      write({ id, row, link }) {
+        if (row.race === 0) {
+          for (const race of playableRaces) {
+            link('starting-item', id, 'race', 'race', race)
+          }
+        } else {
+          link('starting-item', id, 'race', 'race', row.race)
+        }
+        if (row.class === 0) {
+          for (const playerClass of playableClasses) {
+            link('starting-item', id, 'class', 'class', playerClass)
+          }
+        } else {
+          link('starting-item', id, 'class', 'class', row.class)
+        }
       }
     }
   ),

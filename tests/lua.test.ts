@@ -71,6 +71,13 @@ test.skipIf(!fixtureDirectory)('imports pinned Lua docs and scoped FrameXML evid
     build: 12340,
     redistribution: 'unverified'
   })
+  expect(sources.find((source) => source.id === 'framexml-container-frame')?.types).toEqual([
+    'lua-function'
+  ])
+  expect(sources.find((source) => source.id === 'framexml-unit-frame')?.types).toEqual([
+    'lua-event',
+    'lua-method'
+  ])
 
   const itemInfo = records.get('lua-function:GetItemInfo')
   expect(itemInfo?.locator).toBe('/761')

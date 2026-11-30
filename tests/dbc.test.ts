@@ -112,6 +112,75 @@ test('imports localized headers, packed keys and unresolved item set links', () 
   })
 })
 
+test('links class zero and Wrath sounds without treating optional zero IDs as references', () => {
+  temporaryCatalog((directory, db) => {
+    writeFileSync(join(directory, 'build.info'), '12340')
+    writeFileSync(join(directory, 'Item.dbc'), wdbc(8, 32, [words(8, { 0: 7 })]))
+    writeFileSync(join(directory, 'ItemClass.dbc'), wdbc(20, 80, [words(20, {})]))
+    writeFileSync(join(directory, 'NPCSounds.dbc'), wdbc(5, 20, [words(5, { 0: 2, 2: 9 })]))
+    writeFileSync(join(directory, 'SoundEntries.dbc'), wdbc(30, 120, [words(30, { 0: 9 })]))
+    importDbc(directory, createWriter(db))
+
+    expect(relationships(db, { type: 'item-client', id: '7' }).links).toMatchObject([
+      { relation: 'class-id', toType: 'item-class', toId: '0', targetAvailable: true }
+    ])
+    expect(relationships(db, { type: 'npc-sounds', id: '2' }).links).toMatchObject([
+      {
+        relation: 'sound-id',
+        toType: 'sound-entries',
+        toId: '9',
+        targetAvailable: true,
+        detail: { slot: 2 }
+      }
+    ])
+  })
+})
+
+test('reads packed display colors as unsigned bytes', () => {
+  temporaryCatalog((directory, db) => {
+    writeFileSync(join(directory, 'build.info'), '12340')
+    const power = Buffer.alloc(15)
+    power.writeInt32LE(1)
+    power.set([255, 128, 127], 12)
+    writeFileSync(join(directory, 'PowerDisplay.dbc'), wdbc(6, 15, [power]))
+    const chain = Buffer.alloc(177)
+    chain.writeInt32LE(2)
+    chain.set([255, 128, 127, 254, 2], 156)
+    chain.writeInt32LE(3, 165)
+    writeFileSync(join(directory, 'SpellChainEffects.dbc'), wdbc(48, 177, [chain]))
+    importDbc(directory, createWriter(db))
+
+    expect(
+      detail(db, { type: 'power-display', id: '1', view: 'full' }).record?.detail
+    ).toMatchObject({ Red: 255, Green: 128, Blue: 127 })
+    expect(
+      detail(db, { type: 'spell-chain-effects', id: '2', view: 'full' }).record?.detail
+    ).toMatchObject({ Alpha: 255, Red: 128, Green: 127, Blue: 254, BlendMode: 2, RenderLayer: 3 })
+  })
+})
+
+test('enriches holiday descriptions only from actual localized text', () => {
+  temporaryCatalog((directory, db) => {
+    writeFileSync(join(directory, 'build.info'), '12340')
+    writeFileSync(
+      join(directory, 'HolidayDescriptions.dbc'),
+      wdbc(18, 72, [words(18, { 0: 1 }), words(18, { 0: 2, 1: 1 })], '\0A holiday description\0')
+    )
+    writeFileSync(
+      join(directory, 'Holidays.dbc'),
+      wdbc(55, 220, [words(55, { 0: 3, 50: 1 }), words(55, { 0: 4, 50: 2 })])
+    )
+    importDbc(directory, createWriter(db))
+
+    expect(
+      detail(db, { type: 'holiday', id: '3', view: 'full' }).record?.detail
+    ).not.toHaveProperty('Description_lang')
+    expect(detail(db, { type: 'holiday', id: '4', view: 'full' }).record?.detail).toMatchObject({
+      Description_lang: 'A holiday description'
+    })
+  })
+})
+
 test('keeps absent DBC dependencies distinct from loaded tables with zero results', () => {
   temporaryCatalog((directory, db) => {
     writeFileSync(join(directory, 'build.info'), '12340')

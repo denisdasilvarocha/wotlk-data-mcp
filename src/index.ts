@@ -2,7 +2,7 @@
 import manifest from '../data/manifest.json' with { type: 'json' }
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { parseArgs } from 'node:util'
 
 const usage = `wotlk-data-mcp [--db PATH]
@@ -16,7 +16,8 @@ you want to keep. Restart connected MCP clients after replacing their snapshot.`
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
-  const dataHome = process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share')
+  const xdg = process.env.XDG_DATA_HOME
+  const dataHome = xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.local', 'share')
   const dataDirectory = join(dataHome, 'wotlk-data-mcp')
   const local = join(dataDirectory, '12340.sqlite')
   if (args.includes('--help') || args.includes('-h')) {

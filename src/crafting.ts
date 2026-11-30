@@ -238,10 +238,6 @@ export function craftingMaterials(db: DatabaseSync, args: CraftingArgs): Plan {
     if (candidates.length > 32) {
       return { code: 'recipe-limit', itemId }
     }
-    const missing = candidates.find((r) => r.name === null)
-    if (missing) {
-      return { code: 'missing-spell-evidence', itemId, spellId: textColumn(missing, 'id') }
-    }
     if (!choice && candidates.length === 0) {
       if (itemId === id) {
         result.status = 'unknown'
@@ -255,11 +251,15 @@ export function craftingMaterials(db: DatabaseSync, args: CraftingArgs): Plan {
       : candidates.length === 1
         ? candidates[0]
         : undefined
+    const missing = choice ? selected : candidates.find((r) => r.name === null)
+    if (missing?.name === null) {
+      return { code: 'missing-spell-evidence', itemId, spellId: textColumn(missing, 'id') }
+    }
     if (!selected) {
       return {
         code: choice ? 'invalid-recipe-choice' : 'alternate-recipes',
         itemId,
-        spells: candidates.map(ref)
+        spells: candidates.filter((r) => r.name !== null).map(ref)
       }
     }
     const caster = consumedCaster.get(textColumn(selected, 'id'))

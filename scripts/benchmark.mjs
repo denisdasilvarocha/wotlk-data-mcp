@@ -139,12 +139,13 @@ assert(positionals.length <= 1, 'Usage: node scripts/benchmark.mjs [--check] [CL
 const [cli] = positionals
 const { WOTLK_DATA_DB: database } = process.env
 assert(database, 'Set WOTLK_DATA_DB to a locally imported catalog')
+const processors = cpus()
 const machine = {
   os: type(),
   release: release(),
   arch: arch(),
-  cpu: cpus()[0].model,
-  logicalCpus: cpus().length,
+  cpu: processors[0]?.model ?? null,
+  logicalCpus: processors.length,
   memoryBytes: totalmem(),
   node: process.version,
   loadAverage: loadavg()

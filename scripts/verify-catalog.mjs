@@ -27,7 +27,9 @@ export function connectCatalog(cli, mode = { pin: '2026-07-28' }) {
 
 export async function callTool(client, name, args) {
   const result = await client.callTool({ name, arguments: args })
-  assert(!result.isError, `${name} ${JSON.stringify(args)}: ${JSON.stringify(result.content)}`)
+  if (result.isError) {
+    assert.fail(`${name} ${JSON.stringify(args)}: ${JSON.stringify(result.content)}`)
+  }
   assert(result.structuredContent, `${name} must return structuredContent`)
   return result
 }
@@ -217,22 +219,33 @@ async function verifyCatalog(cli) {
       async loadedTypes() {
         const { domains } = await lookup('get_coverage', { coverage: 'full' })
         const queryable = domains.filter(({ status }) => status !== 'missing')
-        await inOrder(queryable, async ({ type }) => {
-          const {
-            records: [first]
-          } = await lookup('search', { types: [type], limit: 1 })
-          if (!first) {
-            return
-          }
-          const record = await get(type, first.id)
-          assert.equal(record.name, first.name)
-          const query = first.name.slice(0, 256)
-          const { records } = await lookup('search', { types: [type], query, limit: 100 })
-          assert(
-            records.some(({ id }) => id === first.id),
-            `${type}:${first.id} by name`
-          )
-        })
+        const db = new DatabaseSync(process.env.WOTLK_DATA_DB, { readOnly: true })
+        try {
+          const hasRecords = db.prepare('SELECT 1 FROM records WHERE type = ? LIMIT 1')
+          await inOrder(queryable, async ({ type }) => {
+            const {
+              records: [first]
+            } = await lookup('search', { types: [type], limit: 1 })
+            assert.equal(
+              !!first,
+              !!hasRecords.get(type),
+              `${type} search must match catalog population`
+            )
+            if (!first) {
+              return
+            }
+            const record = await get(type, first.id)
+            assert.equal(record.name, first.name)
+            const query = first.name.slice(0, 256)
+            const { records } = await lookup('search', { types: [type], query, limit: 100 })
+            assert(
+              records.some(({ id }) => id === first.id),
+              `${type}:${first.id} by name`
+            )
+          })
+        } finally {
+          db.close()
+        }
       },
       async pagination() {
         assertItemLookup(await lookup('get_record', itemLookup))

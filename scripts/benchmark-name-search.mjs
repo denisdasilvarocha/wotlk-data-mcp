@@ -23,7 +23,9 @@ async function search(client, args) {
   const start = performance.now()
   const result = await client.callTool({ name: 'search', arguments: args })
   const ms = performance.now() - start
-  assert(!result.isError, JSON.stringify(result.content))
+  if (result.isError) {
+    assert.fail(JSON.stringify(result.content))
+  }
   const { structuredContent: page } = result
   assert(Array.isArray(page?.records))
   const [content] = result.content
@@ -125,14 +127,14 @@ try {
   const loadAfter = loadavg()
   await verifyExactSearch(updated)
 
-  const logicalCpus = cpus()
+  const processors = cpus()
   console.log(
     JSON.stringify(
       {
         node: process.version,
         os: release(),
-        cpu: logicalCpus[0].model,
-        logicalCpus: logicalCpus.length,
+        cpu: processors[0]?.model ?? null,
+        logicalCpus: processors.length,
         loadBefore,
         loadAfter,
         baselinePath,

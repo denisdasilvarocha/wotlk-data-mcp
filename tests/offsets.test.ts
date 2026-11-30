@@ -51,7 +51,8 @@ test('the catalog keeps address and field conventions, uncertainty and duplicate
     detail: {
       section: 'Table pointers',
       addressConvention: 'preferred-image VA',
-      preferredImageBase: '0x00400000'
+      preferredImageBase: '0x00400000',
+      conventionSource: 'offsets:windows-x86.md'
     }
   })
   expect(records.find((record) => record.name === 'this+0x760')).toMatchObject({
@@ -86,7 +87,12 @@ test('the catalog keeps address and field conventions, uncertainty and duplicate
   expect(records.some((record) => record.name === 'HookScript')).toBe(false)
   expect(sources).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ id: 'offsets:windows-x86.md', status: 'loaded' }),
+      expect.objectContaining({
+        id: 'offsets:windows-x86.md',
+        status: 'loaded',
+        rows: 0,
+        types: ['offset']
+      }),
       expect.objectContaining({ id: 'offsets:objects.md', status: 'loaded', rows: 2 }),
       expect.objectContaining({ id: 'offsets:ui-widgets.md#omitted', status: 'skipped', rows: 0 }),
       expect.objectContaining({ id: 'offsets:network.md', status: 'skipped', rows: 0 })

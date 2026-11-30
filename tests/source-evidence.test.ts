@@ -119,3 +119,75 @@ test('separates ordinary money, token-only, mixed, and unresolved vendor costs',
     })
   }
 })
+
+test('attaches event and exact spawn evidence to event-only stock, even without an NPC template link', () => {
+  using db = new DatabaseSync(':memory:')
+  const writer = createWriter(db)
+  const write = createWorldRowWriter(writer)
+  write('item_template', { entry: 5, name: 'Seasonal Prize', BuyPrice: 300, FlagsExtra: 4 })
+  write('creature_template', { entry: 6, name: 'Merchant' })
+  write('creature', { guid: 7, id: 6, map: 1 })
+  write('creature', { guid: 8, id: 6, map: 2, position_x: 10, position_y: 20, position_z: 30 })
+  write('creature', { guid: 9, map: 3 })
+  write('game_event', { eventEntry: 10, description: 'Fair' })
+  write('game_event_npc_vendor', {
+    eventEntry: 10,
+    guid: 8,
+    item: 5,
+    ExtendedCost: 24,
+    maxcount: 2,
+    incrtime: 90
+  })
+  write('game_event_npc_vendor', { eventEntry: 10, guid: 9, item: 5, ExtendedCost: 0 })
+  writer.record({
+    type: 'item-extended-cost',
+    id: '24',
+    name: 'Fair Cost',
+    source: 'dbc:ItemExtendedCost.dbc',
+    locator: 'ItemExtendedCost:24',
+    detail: { HonorPoints: 50 }
+  })
+
+  const request = { id: '5', method: 'vendor', limit: 1 } as const
+  const first = itemSources(db, request)
+  expect(first.status).toBe('known')
+  expect(first.nextCursor).toBeDefined()
+  expect(first.sources).toMatchObject([
+    {
+      kind: 'event-vendor',
+      owner: { type: 'npc', id: '6', name: 'Merchant' },
+      ownerEvidence: {
+        source: 'tdb:game_event_npc_vendor',
+        locator: 'game_event_npc_vendor[guid=8,item=5]'
+      },
+      event: {
+        type: 'world-event',
+        id: '10',
+        name: 'Fair',
+        evidence: { locator: 'game_event[eventEntry=10]' }
+      },
+      detail: { eventId: '10', stockId: '8:5', spawnId: '8', maxCount: 2, restockSeconds: 90 },
+      location: {
+        spawnCount: 1,
+        spawns: [
+          {
+            spawnId: '8',
+            locator: 'creature[guid=8]',
+            map: { id: 2 },
+            world: { x: 10, y: 20, z: 30 }
+          }
+        ]
+      },
+      price: { moneyCopper: 300, extendedCost: { id: '24', honorPoints: 50 } }
+    }
+  ])
+  const second = itemSources(db, { ...request, cursor: first.nextCursor })
+  expect(second.nextCursor).toBeUndefined()
+  expect(second.sources).toMatchObject([
+    {
+      owner: { type: 'npc-spawn', id: '9' },
+      price: { extendedCostId: 0, moneyCopper: 300 },
+      location: { spawnCount: 1, spawns: [{ spawnId: '9', map: { id: 3 } }] }
+    }
+  ])
+})

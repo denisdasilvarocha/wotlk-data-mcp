@@ -1,12 +1,19 @@
 import { importSnapshot } from '../src/import.ts'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { expect, test } from 'vite-plus/test'
+import { expect, test, vi } from 'vite-plus/test'
 
 const offsets = fileURLToPath(new URL('../docs/offsets/', import.meta.url))
+
+vi.mock('../src/world.ts', () => ({
+  async importWorld(directory: string): Promise<void> {
+    await Promise.resolve()
+    writeFileSync(join(directory, 'catalog.sqlite'), 'created during import', { flag: 'wx' })
+  }
+}))
 
 test('replacement is repeatable and a failed rebuild preserves the reader snapshot', async () => {
   const temp = mkdtempSync(join(tmpdir(), 'wotlk-snapshot-test-'))
@@ -43,6 +50,17 @@ test('replacement is repeatable and a failed rebuild preserves the reader snapsh
   }
 })
 
+test('an empty input path cannot create a snapshot with missing provenance', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'wotlk-input-test-'))
+  const output = join(temp, 'catalog.sqlite')
+  try {
+    await expect(importSnapshot(output, { offsets: '' })).rejects.toThrow('must not be empty')
+    expect(existsSync(output)).toBe(false)
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+})
+
 test('an unrelated output survives a mistaken import', async () => {
   const temp = mkdtempSync(join(tmpdir(), 'wotlk-output-test-'))
   const output = join(temp, 'notes.txt')
@@ -55,13 +73,28 @@ test('an unrelated output survives a mistaken import', async () => {
   }
 })
 
+test('first publication does not overwrite a file that appeared during the build', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'wotlk-publish-test-'))
+  const output = join(directory, 'catalog.sqlite')
+  try {
+    await expect(importSnapshot(output, { world: directory })).rejects.toMatchObject({
+      code: 'EEXIST'
+    })
+    expect(readFileSync(output, 'utf8')).toBe('created during import')
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 test('a local import cannot write inside the distributable package', async () => {
   const prefix = fileURLToPath(new URL('../.wotlk-test-', import.meta.url))
   const directory = mkdtempSync(prefix)
   try {
-    await expect(importSnapshot(join(directory, 'catalog.sqlite'), { offsets })).rejects.toThrow(
+    const parent = join(directory, 'not-created', 'nested')
+    await expect(importSnapshot(join(parent, 'catalog.sqlite'), { offsets })).rejects.toThrow(
       'outside the package directory'
     )
+    expect(existsSync(join(directory, 'not-created'))).toBe(false)
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

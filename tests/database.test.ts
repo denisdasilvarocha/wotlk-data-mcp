@@ -1,6 +1,6 @@
 import { getDatabase } from '../src/database.ts'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, truncateSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
@@ -49,6 +49,16 @@ test('rejects a corrupt database and can download and reuse the correct asset of
     throw new Error('offline')
   })
   await expect(getDatabase(directory, snapshot)).resolves.toBe(database)
+})
+
+test('replaces a truncated cache entry with a verified download', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => compressed(catalog))
+  vi.stubGlobal('fetch', fetch)
+  const database = await getDatabase(directory, snapshot)
+  truncateSync(database, 1)
+
+  await expect(getDatabase(directory, snapshot)).resolves.toBe(database)
+  expect(readFileSync(database)).toEqual(catalog)
 })
 
 test('downloads the named asset through the authenticated release API', async () => {

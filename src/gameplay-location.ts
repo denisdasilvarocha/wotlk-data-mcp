@@ -305,7 +305,6 @@ function spawnLocation(
     return location
   }
 
-  const cityMatches = candidates.filter(({ city }) => city)
   const point =
     zoneId === undefined && candidates.length > 1 && location.world
       ? nearbyPointOfInterest(
@@ -315,13 +314,14 @@ function spawnLocation(
           candidates.map(({ coordinates }) => coordinates.zoneId)
         )
       : undefined
-  const pointMatch =
-    point && candidates.find(({ coordinates }) => coordinates.zoneId === point.zoneId)
+  // A POI identifies a zone, not which of that zone's overlapping bounds applies.
+  const matches = point
+    ? candidates.filter(({ coordinates }) => coordinates.zoneId === point.zoneId)
+    : zoneId === undefined
+      ? candidates.filter(({ city }) => city)
+      : []
   const preferred =
-    candidates.length === 1
-      ? candidates[0]
-      : (pointMatch ??
-        (zoneId === undefined && cityMatches.length === 1 ? cityMatches[0] : undefined))
+    candidates.length === 1 ? candidates[0] : matches.length === 1 ? matches[0] : undefined
   location.zoneMapStatus = preferred
     ? zoneId
       ? 'recorded-zone'
@@ -331,7 +331,7 @@ function spawnLocation(
     location.zoneMap = preferred?.coordinates
   } else if (preferred) {
     location.estimatedZoneMap = preferred.coordinates
-    location.zoneMapInference = pointMatch
+    location.zoneMapInference = point
       ? 'nearby-point-of-interest'
       : candidates.length === 1
         ? 'single-bound'

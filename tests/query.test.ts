@@ -253,7 +253,7 @@ describe('SQLite catalog queries', () => {
     using db = new DatabaseSync(':memory:')
     const writer = createWriter(db)
     const write = createWorldRowWriter(writer)
-    for (const id of ['1', '2', '3', '4', '5']) {
+    for (const id of ['1', '2', '3', '4', '5', '6']) {
       add(writer, 'item', id, `Item ${id}`)
     }
     write('creature_template', { entry: 20, name: 'Keeper', lootid: 100 })
@@ -270,9 +270,18 @@ describe('SQLite catalog queries', () => {
     ]) {
       writer.link({ fromType, fromId: '20', relation, toType: 'item', toId, source: 'world' })
     }
+    write('game_event_npc_vendor', { eventEntry: 7, guid: 99, item: 6, ExtendedCost: 0 })
+    writer.link({
+      fromType: 'event-vendor-stock',
+      fromId: 'orphan',
+      relation: 'item',
+      toType: 'item',
+      toId: '2',
+      source: 'world'
+    })
     for (const [method, ids] of [
       ['loot', ['1']],
-      ['vendor', ['4']],
+      ['vendor', ['4', '6']],
       ['quest', ['3', '5']]
     ] as const) {
       expect(
@@ -284,6 +293,97 @@ describe('SQLite catalog queries', () => {
     expect(empty.records).toEqual([])
     expect(empty.coverage.status).toBe('partial')
     expect(empty.coverage.domains).toContainEqual({ type: 'spell', status: 'missing' })
+  })
+
+  it('pages inherited and event sales in both directions without replacing the raw links', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    const write = createWorldRowWriter(writer)
+    for (const entry of [40, 41, 42, 43]) {
+      write('creature_template', { entry, name: `Vendor ${entry}` })
+    }
+    write('item_template', { entry: 55, name: 'Prize' })
+    write('item_template', { entry: 56, name: 'Seasonal Prize' })
+    write('npc_vendor', { entry: 40, item: 55, ExtendedCost: 0 })
+    for (const [entry, provider] of [
+      [41, 40],
+      [42, 41],
+      [40, 42],
+      [42, 43],
+      [43, 40]
+    ]) {
+      write('npc_vendor', { entry, item: -provider, ExtendedCost: 0 })
+    }
+    write('creature', { guid: 70, id: 42, map: 0 })
+    write('game_event_npc_vendor', { eventEntry: 7, guid: 70, item: 56, ExtendedCost: 12 })
+    write('game_event_npc_vendor', { eventEntry: 7, guid: 71, item: 56, ExtendedCost: 0 })
+
+    const vendorSearch = { filters: { acquisitionMethod: 'vendor' }, limit: 1 } as const
+    const firstItem = search(db, vendorSearch)
+    expect(firstItem.records.map(({ id }) => id)).toEqual(['55'])
+    expect(firstItem.nextCursor).toBeDefined()
+    expect(
+      search(db, { ...vendorSearch, cursor: firstItem.nextCursor }).records.map(({ id }) => id)
+    ).toEqual(['56'])
+
+    const incoming = { type: 'item', id: '55', direction: 'incoming', relation: 'sells' } as const
+    const direct = relationships(db, { ...incoming, limit: 1 })
+    const inherited = relationships(db, { ...incoming, limit: 1, cursor: direct.nextCursor })
+    const rest = relationships(db, { ...incoming, cursor: inherited.nextCursor })
+    const links = [...direct.links, ...inherited.links, ...rest.links]
+    expect(links.map(({ fromId }) => fromId)).toEqual(['40', '41', '42', '43'])
+    expect(relationships(db, { ...incoming, view: 'summary' }).groups).toEqual([
+      { direction: 'incoming', relation: 'sells', relatedType: 'npc', count: 4 }
+    ])
+    expect(links[2]).toMatchObject({
+      source: 'tdb:npc_vendor',
+      locator: 'npc_vendor[entry=40,item=55,ExtendedCost=0]',
+      detail: {
+        stockOwnerId: '40',
+        stockPath: [
+          { fromId: '42', toId: '41', stockId: '42:-41:0' },
+          { fromId: '41', toId: '40', stockId: '41:-40:0' }
+        ]
+      }
+    })
+
+    const outgoing = { type: 'npc', id: '42', direction: 'outgoing', relation: 'sells' } as const
+    const first = relationships(db, { ...outgoing, limit: 1 })
+    const second = relationships(db, { ...outgoing, limit: 1, cursor: first.nextCursor })
+    expect(first.links[0]).toMatchObject({ toId: '55', detail: links[2].detail })
+    expect(second.links).toMatchObject([
+      {
+        toId: '56',
+        locator: 'game_event_npc_vendor[guid=70,item=56]',
+        detail: { eventId: '7', spawnId: '70', extendedCostId: 12 }
+      }
+    ])
+    expect(second.nextCursor).toBeUndefined()
+    expect(relationships(db, { type: 'npc', id: '42', view: 'summary' }).groups).toContainEqual({
+      direction: 'outgoing',
+      relation: 'sells',
+      relatedType: 'item',
+      count: 2
+    })
+    expect(
+      relationships(db, { type: 'npc', id: '42', relation: 'shares-stock-with' }).links.map(
+        ({ toId }) => toId
+      )
+    ).toEqual(['41', '42', '43'])
+    expect(relationships(db, { type: 'item', id: '56', relation: 'sells' }).links).toMatchObject([
+      { fromType: 'npc', fromId: '42', detail: { eventId: '7', spawnId: '70' } },
+      { fromType: 'npc-spawn', fromId: '71', detail: { eventId: '7', spawnId: '71' } }
+    ])
+    expect(
+      relationships(db, { type: 'npc-spawn', id: '71', direction: 'outgoing', relation: 'sells' })
+        .links
+    ).toMatchObject([{ fromId: '71', toId: '56' }])
+    expect(
+      relationships(db, { type: 'item', id: '56' }).links.map(({ relation }) => relation)
+    ).toEqual(['item', 'sells', 'item', 'sells'])
+    expect(
+      relationships(db, { type: 'item', id: '56', relation: ' Sells ' }).suggestions
+    ).toMatchObject({ relation: ['sells'] })
   })
 
   it('restricts numeric spell rank to the client rank label and includes row provenance', () => {
@@ -529,5 +629,36 @@ describe('SQLite catalog queries', () => {
     expect(last.sources).toEqual([source('20', [])])
     expect(last.nextCursor).toBeUndefined()
     expect(last.domains).toEqual([])
+  })
+
+  it('includes link-only types from both indexes in unscoped coverage', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    add(writer, 'item', '1', 'Prize')
+    writer.source(source('loaded-links', ['phase']))
+    for (const [fromType, toType] of [
+      ['gossip', 'phase'],
+      ['item', 'condition-group'],
+      ['gossip', 'condition-group']
+    ]) {
+      writer.link({
+        fromType,
+        fromId: '1',
+        relation: 'fixture',
+        toType,
+        toId: '1',
+        source: 'fixture'
+      })
+    }
+    const types = ['condition-group', 'gossip', 'item', 'phase']
+    const full = coverage(db, { coverage: 'full' })
+    expect(full.domains).toEqual([
+      { type: 'condition-group', status: 'missing' },
+      { type: 'gossip', status: 'missing' },
+      { type: 'item', status: 'loaded' },
+      { type: 'phase', status: 'loaded' }
+    ])
+    expect(full.domains).toEqual(coverage(db, { types }).domains)
+    expect(coverage(db).domainCounts).toEqual({ missing: 2, partial: 0, loaded: 2 })
   })
 })

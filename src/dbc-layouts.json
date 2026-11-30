@@ -796,9 +796,9 @@
     "Material": [
       "ID i32 key",
       "Flags i32",
-      "FoleySoundID i32 SoundKit::ID",
-      "SheatheSoundID i32 SoundKit::ID",
-      "UnsheatheSoundID i32 SoundKit::ID"
+      "FoleySoundID i32 SoundEntries::ID",
+      "SheatheSoundID i32 SoundEntries::ID",
+      "UnsheatheSoundID i32 SoundEntries::ID"
     ],
     "Movie": ["ID i32 key", "Filename s", "Volume i32"],
     "MovieFileData": ["FileDataID i32 key FileData::ID", "Resolution i32"],
@@ -806,7 +806,7 @@
     "NameGen": ["ID i32 key", "Name s", "RaceID i32 ChrRaces::ID", "Sex i32"],
     "NamesProfanity": ["ID i32 key", "Name s", "Language i32"],
     "NamesReserved": ["ID i32 key", "Name s", "Language i32"],
-    "NPCSounds": ["ID i32 key", "SoundID i32[4] SoundKit::ID"],
+    "NPCSounds": ["ID i32 key", "SoundID i32[4] SoundEntries::ID"],
     "ObjectEffect": [
       "ID i32 key",
       "Name s",
@@ -814,7 +814,7 @@
       "TriggerType i32",
       "EventType i32",
       "EffectRecType i32",
-      "EffectRecID i32 SoundKit::ID",
+      "EffectRecID i32 SoundEntries::ID",
       "Attachment i32",
       "Offset f32[3]",
       "ObjectEffectModifierID i32 ObjectEffectModifier::ID"
@@ -850,9 +850,9 @@
       "ID i32 key",
       "ActualType i32",
       "GlobalStringBaseTag s",
-      "Red i8",
-      "Green i8",
-      "Blue i8"
+      "Red u8",
+      "Green u8",
+      "Blue u8"
     ],
     "PVPDifficulty": [
       "ID i32 key",
@@ -867,7 +867,7 @@
     "QuestSort": ["ID i32 key", "SortName_lang l"],
     "QuestXP": ["ID i32 key", "Difficulty i32[10]"],
     "RandPropPoints": ["ID i32 key", "Epic i32[5]", "Superior i32[5]", "Good i32[5]"],
-    "Resistances": ["ID i32 key", "Flags i32", "FizzleSoundID i32 SoundKit::ID", "Name_lang l"],
+    "Resistances": ["ID i32 key", "Flags i32", "FizzleSoundID i32 SoundEntries::ID", "Name_lang l"],
     "ScalingStatDistribution": ["ID i32 key", "StatID i32[10]", "Bonus i32[10]", "Maxlevel i32"],
     "ScalingStatValues": [
       "ID i32 key",
@@ -952,7 +952,7 @@
       "SkillCostIndex i32"
     ],
     "SkillTiers": ["ID i32 key", "Cost i32[16]", "Value i32[16]"],
-    "SoundAmbience": ["ID i32 key", "AmbienceID i32[2] SoundKit::ID"],
+    "SoundAmbience": ["ID i32 key", "AmbienceID i32[2] SoundEntries::ID"],
     "SoundEmitters": [
       "ID i32 key",
       "Position f32[3]",
@@ -1210,10 +1210,10 @@
       "PulseSpeed f32",
       "PulseOnLength f32",
       "PulseFadeLength f32",
-      "Alpha i8",
-      "Red i8",
-      "Green i8",
-      "Blue i8",
+      "Alpha u8",
+      "Red u8",
+      "Green u8",
+      "Blue u8",
       "BlendMode i8",
       "Combo s",
       "RenderLayer i32",
@@ -1610,8 +1610,8 @@
       "ID i32 key",
       "VocalUIEnum i32",
       "RaceID i32 ChrRaces::ID",
-      "NormalSoundID i32[2] SoundKit::ID",
-      "PissedSoundID i32[2] SoundKit::ID"
+      "NormalSoundID i32[2] SoundEntries::ID",
+      "PissedSoundID i32[2] SoundEntries::ID"
     ],
     "WeaponImpactSounds": [
       "ID i32 key",

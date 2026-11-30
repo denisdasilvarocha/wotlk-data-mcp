@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { createWriteStream, existsSync } from 'node:fs'
+import { createWriteStream, lstatSync } from 'node:fs'
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -39,10 +39,15 @@ async function fetchDatabase(tag: string): Promise<Response> {
   })
 }
 
+function completeCacheEntry(path: string, bytes: number): boolean {
+  const entry = lstatSync(path, { throwIfNoEntry: false })
+  return entry?.isFile() === true && entry.size === bytes
+}
+
 export async function getDatabase(dataDirectory: string, snapshot: Snapshot): Promise<string> {
   const directory = join(dataDirectory, 'releases', snapshot.sha256)
   const database = join(directory, assetName)
-  if (existsSync(database)) {
+  if (completeCacheEntry(database, snapshot.bytes)) {
     return database
   }
 
@@ -84,7 +89,7 @@ export async function getDatabase(dataDirectory: string, snapshot: Snapshot): Pr
     try {
       await rename(output, database)
     } catch (error) {
-      if (!existsSync(database)) {
+      if (!completeCacheEntry(database, snapshot.bytes)) {
         throw error
       }
     }

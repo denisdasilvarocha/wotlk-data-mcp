@@ -371,7 +371,9 @@ async function discover(client) {
 
 async function readPage(client, tool, args) {
   const result = await client.callTool({ name: tool, arguments: args })
-  assert(!result.isError, `${tool}: ${JSON.stringify(result.content)}`)
+  if (result.isError) {
+    assert.fail(`${tool}: ${JSON.stringify(result.content)}`)
+  }
   assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
   return result.structuredContent
 }
@@ -425,17 +427,21 @@ function checkBronze(plan) {
     ]
   )
   assert.deepEqual(
-    Object.fromEntries(
-      plan.crafts.map((step) => [
+    plan.crafts
+      .map((step) => [
         step.spell.id,
-        [step.item.id, step.yieldPerCraft, step.casts, step.producedQuantity, step.spell.locator]
+        step.item.id,
+        step.yieldPerCraft,
+        step.casts,
+        step.producedQuantity,
+        step.spell.locator
       ])
-    ),
-    {
-      2657: ['2840', 1, 8, 8, 'DBFilesClient/Spell.dbc#row=683'],
-      2659: ['2841', 2, 8, 16, 'DBFilesClient/Spell.dbc#row=685'],
-      3304: ['3576', 1, 8, 8, 'DBFilesClient/Spell.dbc#row=900']
-    }
+      .toSorted(([a], [b]) => a.localeCompare(b)),
+    [
+      ['2657', '2840', 1, 8, 8, 'DBFilesClient/Spell.dbc#row=683'],
+      ['2659', '2841', 2, 8, 16, 'DBFilesClient/Spell.dbc#row=685'],
+      ['3304', '3576', 1, 8, 8, 'DBFilesClient/Spell.dbc#row=900']
+    ]
   )
   return true
 }
@@ -592,7 +598,9 @@ export async function evaluateCatalog(client, rounds = 1, warmups = 0) {
     if (passes === null) {
       assert.equal(result.isError, true, label)
     } else {
-      assert(!result.isError, JSON.stringify({ label, content: result.content }))
+      if (result.isError) {
+        assert.fail(JSON.stringify({ label, content: result.content }))
+      }
       assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent, label)
       assert(passes(result.structuredContent), label)
     }

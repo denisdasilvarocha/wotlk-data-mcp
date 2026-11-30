@@ -235,7 +235,7 @@ export function importOffsets(directory: string, writer: CatalogWriter): void {
       purpose: 'Platform and preferred-image address convention.',
       status: 'loaded',
       rows: 0,
-      types: []
+      types: ['offset']
     }
   ]
   const files = readdirSync(directory, { withFileTypes: true })
