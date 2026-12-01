@@ -1,15 +1,33 @@
 {
   "name": "wotlk-data-mcp",
   "version": "0.1.0",
-  "description": "Offline MCP reference for World of Warcraft 3.3.5a build 12340.",
-  "homepage": "https://github.com/denisdasilvarocha/woltk-data-mcp#readme",
+  "description": "Read-only MCP server for WoW WotLK 3.3.5a (build 12340). Look up items, loot, quests, spells, and Lua APIs for private server play and addon development.",
+  "keywords": [
+    "12340",
+    "3.3.5a",
+    "azerothcore",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "private-server",
+    "sqlite",
+    "trinitycore",
+    "world-of-warcraft",
+    "wotlk",
+    "wow",
+    "wow-335a",
+    "wow-addon",
+    "wow-private-server",
+    "wrath-of-the-lich-king"
+  ],
+  "homepage": "https://github.com/denisdasilvarocha/wotlk-data-mcp#readme",
   "bugs": {
-    "url": "https://github.com/denisdasilvarocha/woltk-data-mcp/issues"
+    "url": "https://github.com/denisdasilvarocha/wotlk-data-mcp/issues"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/denisdasilvarocha/woltk-data-mcp.git"
+    "url": "git+https://github.com/denisdasilvarocha/wotlk-data-mcp.git"
   },
   "bin": {
     "wotlk-data-mcp": "./dist/index.mjs"

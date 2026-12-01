@@ -8,7 +8,7 @@ import { z } from 'zod'
 
 type Snapshot = { bytes: number; sha256: string }
 
-const repository = 'denisdasilvarocha/woltk-data-mcp'
+const repository = 'denisdasilvarocha/wotlk-data-mcp'
 const assetName = 'database'
 const releaseSchema = z.object({
   assets: z.array(z.object({ id: z.int().positive(), name: z.string() }))

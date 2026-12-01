@@ -13,7 +13,7 @@ const snapshot = {
   sha256: createHash('sha256').update(catalog).digest('hex')
 }
 const tag = `database-${snapshot.sha256}`
-const repository = 'denisdasilvarocha/woltk-data-mcp'
+const repository = 'denisdasilvarocha/wotlk-data-mcp'
 const releases = `https://api.github.com/repos/${repository}/releases`
 
 beforeEach(() => {
