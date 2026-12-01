@@ -8,7 +8,24 @@ Look up original Wrath of the Lich King game data from your AI assistant.
 
 </div>
 
-Players can look up drops, vendors, trainers, and crafting materials. Addon developers can look up Lua functions and events. Results cite sources from a read-only English-language snapshot for **3.3.5a (build 12340)**, not live realm or Wrath Classic data.
+Look up items, quests, spells, world locations, client offsets and Lua APIs in a read-only English-language snapshot for **3.3.5a (build 12340)**.
+
+## What data is included?
+
+The [bundled snapshot](data/manifest.json) contains **1,995,625 records across 345 record types** and **3,201,817 relationships**. It combines TrinityCore's TDB335.26091 world data, English (`enGB`) client DBC tables, MilkyWay Lua API documentation, and selected Windows x86 client references.
+
+- **Items and equipment:** Item stats and requirements, item sets, gems, enchants, random suffixes, currencies, and vendor costs in money, currencies, or trade-in items.
+- **Loot and acquisition:** Creature and chest drops, boss and difficulty variants, fishing, pickpocketing, skinning, prospecting, and milling. Also links items to vendors, quest rewards, and crafting recipes.
+- **Quests and reputation:** Quest text, objectives, starters and finishers, chains, map points, XP, item and reputation rewards, factions, and reputation from kills.
+- **Spells and character progression:** Player and NPC spells, ranks, effects, ranges, durations, proc rules and coefficients; talents, glyphs, classes, races, starting abilities and gear, and level stats.
+- **Professions and trainers:** Trainer assignments and lessons, skill lines, recipe reagents, crafted yields, and shopping lists for a requested quantity.
+- **NPCs and world objects:** Creature and object templates, spawn locations, waypoints, equipment, dialogue, gossip menus, and interaction conditions.
+- **Maps, travel, and events:** Zones and points of interest, flight paths, transports, vehicles, graveyards, mounts, pets, companions, holidays, and event-specific vendor stock.
+- **Dungeons, raids, and PvP:** Instance maps and access requirements, encounters, difficulty variants, Dungeon Finder entries and rewards, battleground rules, and arena seasons.
+- **Achievements and rewards:** Achievement categories, criteria and conditions, titles, and item or mail rewards where recorded.
+- **Client assets and presentation:** Model and display IDs, animations, spell visuals, sounds, music, lighting, and terrain metadata.
+- **Addon API:** Lua functions, events, widgets, and methods.
+- **Client memory offsets:** object management, spell functions, Lua and FrameScript, client database lookups, and UI widgets.
 
 ## Installation
 
