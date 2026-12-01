@@ -4,7 +4,7 @@
 
 Look up original Wrath of the Lich King game data from your AI assistant.
 
-[![Node.js 24.12.0 or later](https://img.shields.io/badge/Node.js-%E2%89%A524.12.0-339933)](package.json) [![WoW client build 12340](https://img.shields.io/badge/WoW_build-12340-336699)](data/manifest.json) [![Vite+ toolchain](https://img.shields.io/badge/Toolchain-Vite%2B-646CFF)](#development)
+[![CI](https://img.shields.io/github/actions/workflow/status/denisdasilvarocha/wotlk-data-mcp/ci.yml?branch=main&label=CI)](https://github.com/denisdasilvarocha/wotlk-data-mcp/actions/workflows/ci.yml) [![npm version](https://img.shields.io/npm/v/wotlk-data-mcp)](https://www.npmjs.com/package/wotlk-data-mcp) [![Node.js 24.12.0 or later](https://img.shields.io/badge/Node.js-%E2%89%A524.12.0-339933)](package.json) [![WoW client build 12340](https://img.shields.io/badge/WoW_build-12340-336699)](data/manifest.json) [![Vite+ toolchain](https://img.shields.io/badge/Toolchain-Vite%2B-646CFF)](#development)
 
 </div>
 
