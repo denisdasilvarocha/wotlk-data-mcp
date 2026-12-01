@@ -84,7 +84,36 @@ test('the catalog keeps address and field conventions, uncertainty and duplicate
     summary: { subsystem: 'spells' },
     detail: { section: 'Spell functions', note: expect.stringContaining('SpellCastTimes.dbc') }
   })
-  expect(records.some((record) => record.name === 'HookScript')).toBe(false)
+  expect(records.find((record) => record.name === 'HookScript')).toMatchObject({
+    source: 'offsets:ui-widgets.md'
+  })
+  expect(records.find((record) => record.name === 'tocfunction')).toMatchObject({
+    source: 'offsets:lua.md',
+    detail: { uncertainty: expect.stringContaining('Not present in build 12340') }
+  })
+  expect(records.find((record) => record.name === 'GetObjectPtr')).toMatchObject({
+    source: 'offsets:objects.md',
+    detail: { section: 'Object manager' }
+  })
+  expect(
+    records.filter((record) => record.name === 'CastSpell').map((record) => record.source)
+  ).toEqual(['offsets:spells.md', 'offsets:spells.md'])
+  expect(new Set(records.map((record) => record.summary?.subsystem))).toEqual(
+    new Set([
+      'caches',
+      'client-db',
+      'lua',
+      'movement-world',
+      'network',
+      'objects',
+      'spells',
+      'system-globals',
+      'ui-game',
+      'ui-widgets',
+      'units-players',
+      'warden'
+    ])
+  )
   expect(sources).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
@@ -93,9 +122,10 @@ test('the catalog keeps address and field conventions, uncertainty and duplicate
         rows: 0,
         types: ['offset']
       }),
-      expect.objectContaining({ id: 'offsets:objects.md', status: 'loaded', rows: 2 }),
-      expect.objectContaining({ id: 'offsets:ui-widgets.md#omitted', status: 'skipped', rows: 0 }),
-      expect.objectContaining({ id: 'offsets:network.md', status: 'skipped', rows: 0 })
+      expect.objectContaining({ id: 'offsets:objects.md', status: 'loaded' }),
+      expect.objectContaining({ id: 'offsets:ui-widgets.md', status: 'loaded' }),
+      expect.objectContaining({ id: 'offsets:network.md', status: 'loaded' })
     ])
   )
+  expect(sources.filter((source) => source.status !== 'loaded')).toEqual([])
 })

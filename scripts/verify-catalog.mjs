@@ -334,6 +334,19 @@ async function verifyCatalog(cli) {
           new Set(records.filter(({ name }) => name === 'GetRow').map(({ id }) => id)).size,
           2
         )
+        const { coverage } = await lookup('get_record', {
+          type: 'offset',
+          id: 'WoWOffsets::ObjectManager::ClntObjMgr::GetObjectPtr',
+          coverage: 'full'
+        })
+        assert.deepEqual(coverage.domains, [{ type: 'offset', status: 'loaded' }])
+        const castSpell = await lookup('search', {
+          types: ['offset'],
+          query: 'CastSpell',
+          match: 'exact',
+          filters: { subsystem: 'spells' }
+        })
+        assert.equal(castSpell.records.length, 2)
       },
       async gearAndQuests() {
         await link('item-set', '901', 'member-item', 'item', '51731')

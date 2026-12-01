@@ -12,7 +12,7 @@ Look up items, quests, spells, world locations, client offsets and Lua APIs in a
 
 ## What data is included?
 
-The [bundled snapshot](data/manifest.json) contains **1,995,625 records across 345 record types** and **3,201,817 relationships**. It combines TrinityCore's TDB335.26091 world data, English (`enGB`) client DBC tables, MilkyWay Lua API documentation, and selected Windows x86 client references.
+The [bundled snapshot](data/manifest.json) contains **1,996,325 records across 345 record types** and **3,201,817 relationships**. It combines TrinityCore's TDB335.26091 world data, English (`enGB`) client DBC tables, MilkyWay Lua API documentation, and Windows x86 client references.
 
 - **Items and equipment:** Item stats and requirements, item sets, gems, enchants, random suffixes, currencies, and vendor costs in money, currencies, or trade-in items.
 - **Loot and acquisition:** Creature and chest drops, boss and difficulty variants, fishing, pickpocketing, skinning, prospecting, and milling. Also links items to vendors, quest rewards, and crafting recipes.
@@ -25,7 +25,7 @@ The [bundled snapshot](data/manifest.json) contains **1,995,625 records across 3
 - **Achievements and rewards:** Achievement categories, criteria and conditions, titles, and item or mail rewards where recorded.
 - **Client assets and presentation:** Model and display IDs, animations, spell visuals, sounds, music, lighting, and terrain metadata.
 - **Addon API:** Lua functions, events, widgets, and methods.
-- **Client memory offsets:** object management, spell functions, Lua and FrameScript, client database lookups, and UI widgets.
+- **Client memory offsets:** 788 documented [Windows x86 build 12340](docs/offsets/windows-x86.md) entries, covering object management, spell functions, Lua and FrameScript, client database lookups, UI widgets, movement, networking, and other client subsystems. Entries preserve uncertainty notes from the references.
 
 ## Installation
 

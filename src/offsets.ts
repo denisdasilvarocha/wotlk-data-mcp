@@ -23,38 +23,20 @@ interface StaticValue {
   observedIn?: string
 }
 
-const dbReaders = new Set([
-  'WoWOffsets::Cache::ClientDb::GetRow',
-  'WoWOffsets::Cache::WowClientDB::GetRow'
-])
-const widgetNamespaces = new Set([
-  'WoWOffsets::UI::Font',
-  'WoWOffsets::UI::LuaTextureMethods',
-  'WoWOffsets::UI::LuaFontStringMethods',
-  'WoWOffsets::UI::LuaButtonMethods'
-])
-const frameAppearance = new Set([
-  'SetPoint',
-  'SetWidth',
-  'SetHeight',
-  'SetSize',
-  'SetAlpha_0',
-  'SetID',
-  'SetScale',
-  'SetFrameStrata',
-  'SetFrameLevel',
-  'SetHitRectInsets',
-  'SetClampRectInsets',
-  'SetMinResize',
-  'SetMaxResize',
-  'SetBackdrop'
-])
-const spellReaders = new Set([
-  'GetSpellIdForDifficulty',
-  'GetSpellVisualRow',
-  'GetSpellIdByName',
-  'GetSpellManaCostByID'
-])
+const catalogFiles = [
+  'caches.md',
+  'client-db.md',
+  'lua.md',
+  'movement-world.md',
+  'network.md',
+  'objects.md',
+  'spells.md',
+  'system-globals.md',
+  'ui-game.md',
+  'ui-widgets.md',
+  'units-players.md',
+  'warden.md'
+]
 
 function declarations(markdown: string): Declaration[] {
   const rows: Declaration[] = []
@@ -93,7 +75,9 @@ function declarations(markdown: string): Declaration[] {
 }
 
 function address(row: Declaration): StaticValue {
-  const uncertainty = /\*\*(?:uncertain|label unverified)\*\*[^\n]+/i.exec(row.note ?? '')?.[0]
+  const uncertainty = /\*\*(?:uncertain|label unverified|not present[^*]*)\*\*[^\n]+/i.exec(
+    row.note ?? ''
+  )?.[0]
   return {
     qualifiedName: `${row.namespace}::${row.name}`,
     name: row.name,
@@ -104,43 +88,12 @@ function address(row: Declaration): StaticValue {
   }
 }
 
-function clientDatabaseValue(row: Declaration): StaticValue | undefined {
-  const qualifiedName = `${row.namespace}::${row.name}`
-  const table =
-    row.namespace === 'WoWOffsets::Cache::ClientDbPointer' && row.section === 'Table pointers'
-  const reader =
-    row.section === 'Database access and record helpers' && dbReaders.has(qualifiedName)
-  return table || reader ? address(row) : undefined
-}
-
-function widgetValue(row: Declaration): StaticValue | undefined {
-  const appearance =
-    row.namespace === 'WoWOffsets::UI::LuaFrameMethods' && frameAppearance.has(row.name)
-  return row.section === 'Widget functions' && (appearance || widgetNamespaces.has(row.namespace))
-    ? address(row)
-    : undefined
-}
-
-function spellValue(row: Declaration): StaticValue | undefined {
-  const metadata = row.namespace === 'WoWOffsets::Spell::Spell' && spellReaders.has(row.name)
-  return row.section === 'Spell functions' &&
-    (metadata || row.namespace === 'WoWOffsets::Spell::SpellRec')
-    ? address(row)
-    : undefined
-}
-
-function objectValue(row: Declaration): StaticValue | undefined {
-  if (row.section !== 'Object types') {
-    return undefined
-  }
+function containerField(row: Declaration): StaticValue | undefined {
   if (
-    row.namespace === 'WoWOffsets::Object::CGObject_C' &&
-    row.name === 'GetQuestStatus' &&
-    row.note?.includes('**label unverified**: body rebuilds the selection-circle model')
+    row.section !== 'Object types' ||
+    row.namespace !== 'WoWOffsets::Object::CGItem_C' ||
+    row.name !== 'GetBag'
   ) {
-    return address(row)
-  }
-  if (row.namespace !== 'WoWOffsets::Object::CGItem_C' || row.name !== 'GetBag') {
     return undefined
   }
   const observation =
@@ -161,37 +114,42 @@ function objectValue(row: Declaration): StaticValue | undefined {
   }
 }
 
-const catalogs = new Map([
-  [
-    'client-db.md',
-    {
-      select: clientDatabaseValue,
-      omissions: 'Database access and record helpers is limited to documented GetRow lookups.'
+function offsetRecord(
+  symbol: StaticValue,
+  row: Declaration,
+  file: string,
+  source: string,
+  subsystem: string,
+  imageBase: string,
+  contextSource: string
+): CatalogRecord {
+  return {
+    type: 'offset',
+    id: symbol.qualifiedName,
+    name: symbol.name,
+    source,
+    locator: `${file}:${row.line}`,
+    summary: {
+      qualifiedName: symbol.qualifiedName,
+      subsystem,
+      value: symbol.value,
+      kind: symbol.kind,
+      platform: 'Windows x86',
+      build: 12340
+    },
+    detail: {
+      section: row.section,
+      addressConvention:
+        symbol.kind === 'address' ? 'preferred-image VA' : 'object-relative byte displacement',
+      ...(symbol.kind === 'address'
+        ? { preferredImageBase: imageBase, conventionSource: contextSource }
+        : {}),
+      ...(symbol.note ? { note: symbol.note } : {}),
+      ...(symbol.uncertainty ? { uncertainty: symbol.uncertainty } : {}),
+      ...(symbol.observedIn ? { observedIn: symbol.observedIn } : {})
     }
-  ],
-  [
-    'objects.md',
-    {
-      select: objectValue,
-      omissions:
-        'Object manager is outside this reference. Object types is limited to container layout and selection-circle appearance.'
-    }
-  ],
-  [
-    'spells.md',
-    {
-      select: spellValue,
-      omissions: 'Spell functions is limited to spell record and metadata lookups.'
-    }
-  ],
-  [
-    'ui-widgets.md',
-    {
-      select: widgetValue,
-      omissions: 'Widget functions is limited to fonts and widget appearance methods.'
-    }
-  ]
-])
+  }
+}
 
 function fileMetadata(
   input: string,
@@ -238,109 +196,59 @@ export function importOffsets(directory: string, writer: CatalogWriter): void {
       types: ['offset']
     }
   ]
-  const files = readdirSync(directory, { withFileTypes: true })
-    .filter(
-      (entry) => entry.isFile() && entry.name.endsWith('.md') && entry.name !== 'windows-x86.md'
-    )
-    .map((entry) => entry.name)
-    .toSorted()
-  for (const file of files) {
+  const files = new Set(
+    readdirSync(directory, { withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+  )
+  for (const file of catalogFiles) {
     const subsystem = file.slice(0, -3)
     const source = `offsets:${file}`
     const input = join(directory, file)
-    const contents = readFileSync(input)
-    const metadata = fileMetadata(input, contents)
-    const catalog = catalogs.get(file)
-    if (!catalog) {
+    if (!files.has(file)) {
       sources.push({
         id: source,
-        ...metadata,
-        purpose: 'Local Markdown catalog inventory.',
-        status: 'skipped',
-        reason: 'Outside the static game data and layout reference scope.',
+        revision: 'windows-x86-12340',
+        build: 12340,
+        input: file,
+        sha256: '',
+        redistribution: 'local import only',
+        purpose: 'Windows x86 client reference.',
+        status: 'missing',
         rows: 0,
-        types: []
+        reason: `Add ${file} to the local Markdown directory and repeat the import.`,
+        types: ['offset']
       })
       continue
     }
+    const contents = readFileSync(input)
     const start = records.length
     for (const row of declarations(contents.toString('utf8'))) {
-      const symbol = catalog.select(row)
-      if (!symbol) {
-        continue
+      records.push(
+        offsetRecord(address(row), row, file, source, subsystem, imageBase, contextSource)
+      )
+      const field = containerField(row)
+      if (field) {
+        records.push(offsetRecord(field, row, file, source, subsystem, imageBase, contextSource))
       }
-      records.push({
-        type: 'offset',
-        id: symbol.qualifiedName,
-        name: symbol.name,
-        source,
-        locator: `${file}:${row.line}`,
-        summary: {
-          qualifiedName: symbol.qualifiedName,
-          subsystem,
-          value: symbol.value,
-          kind: symbol.kind,
-          platform: 'Windows x86',
-          build: 12340
-        },
-        detail: {
-          section: row.section,
-          addressConvention:
-            symbol.kind === 'address' ? 'preferred-image VA' : 'object-relative byte displacement',
-          ...(symbol.kind === 'address'
-            ? { preferredImageBase: imageBase, conventionSource: contextSource }
-            : {}),
-          ...(symbol.note ? { note: symbol.note } : {}),
-          ...(symbol.uncertainty ? { uncertainty: symbol.uncertainty } : {}),
-          ...(symbol.observedIn ? { observedIn: symbol.observedIn } : {})
-        }
-      })
     }
     if (records.length === start) {
       throw new Error(`${input} has no supported static reference entries.`)
     }
-    sources.push(
-      {
-        id: source,
-        ...metadata,
-        purpose: 'Documented static game data and layout reference.',
-        status: 'loaded',
-        rows: records.length - start,
-        types: ['offset']
-      },
-      {
-        id: `${source}#omitted`,
-        ...metadata,
-        purpose: 'Scope of the local Markdown import.',
-        status: 'skipped',
-        reason: catalog.omissions,
-        rows: 0,
-        types: ['offset']
-      }
-    )
+    sources.push({
+      id: source,
+      ...fileMetadata(input, contents),
+      purpose: 'Windows x86 client reference.',
+      status: 'loaded',
+      rows: records.length - start,
+      types: ['offset']
+    })
   }
 
   if (records.length === 0) {
     throw new Error(
-      `${directory} must contain at least one supported Markdown catalog: ${[...catalogs.keys()].join(', ')}.`
+      `${directory} must contain at least one supported client offset reference: ${catalogFiles.join(', ')}.`
     )
-  }
-  for (const file of catalogs.keys()) {
-    if (!files.includes(file)) {
-      sources.push({
-        id: `offsets:${file}`,
-        input: file,
-        revision: 'windows-x86-12340',
-        build: 12340,
-        sha256: '',
-        redistribution: 'local import only',
-        purpose: 'Documented static game data and layout reference.',
-        status: 'missing',
-        reason: `Add ${file} to the local Markdown directory and repeat the import.`,
-        rows: 0,
-        types: ['offset']
-      })
-    }
   }
   const ids = new Set<string>()
   for (const record of records) {
