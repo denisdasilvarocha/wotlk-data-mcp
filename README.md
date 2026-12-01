@@ -14,10 +14,9 @@ Players can look up drops, vendors, trainers, and crafting materials. Addon deve
 
 Use **Node.js 24.12.0 or later**. Your MCP client must be able to find `node` and `npx` on its `PATH`.
 
-> [!NOTE]
-> The `npx` commands work once `wotlk-data-mcp` is published to npm. Until then, [run from a checkout](#run-from-a-checkout).
+The server is available on npm as [`wotlk-data-mcp`](https://www.npmjs.com/package/wotlk-data-mcp).
 
-No global installation is needed. The npm package does not bundle the SQLite catalog: the first lookup downloads the matching compressed snapshot from GitHub Releases, verifies it, and caches about **2.6 GB** locally. Later catalog queries run offline. To skip the database download, [use an existing snapshot](#use-a-local-snapshot).
+No global installation is needed. The npm package does not bundle the SQLite catalog: the first lookup downloads the matching compressed snapshot from [GitHub Releases](https://github.com/denisdasilvarocha/wotlk-data-mcp/releases), verifies it, and caches about **2.6 GB** locally. Later catalog queries run offline. To skip the database download, [use an existing snapshot](#use-a-local-snapshot).
 
 Choose one setup below.
 
@@ -112,8 +111,6 @@ For names rather than IDs, ask for an exact match and specify the record type. W
 
 If you already have a compatible build 12340 SQLite snapshot, append `--db` and its absolute path to the server's arguments, after `wotlk-data-mcp`. You can instead set `WOTLK_DATA_DB` in the server process environment. Restart the client after changing or replacing the snapshot. To use the cache in a fully offline setup, make the CLI and its dependencies available locally too; `npx` can contact npm independently of the catalog.
 
-For a private GitHub release, set `WOTLK_DATA_GITHUB_TOKEN` in the server environment with **Contents: read** access. Do not commit the token to shared configuration.
-
 ## Development
 
 From a checkout, with Node.js 24.12.0 or later and [Vite+](https://viteplus.dev/guide/) installed:
@@ -127,7 +124,7 @@ vp run build
 
 ### Run from a checkout
 
-To run from source before npm publication, build as above, then restore the bundled archive parts locally. This writes or replaces `dist/catalog.sqlite` and needs about 2.6 GB of free space for the restored file.
+To run from source, build as above, then restore the archive parts from the checkout. This writes or replaces `dist/catalog.sqlite` and needs about 2.6 GB of free space for the restored file.
 
 ```sh
 node scripts/restore-catalog.mjs
