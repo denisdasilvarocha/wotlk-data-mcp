@@ -1,6 +1,6 @@
 {
   "name": "wotlk-data-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read-only MCP server for WoW WotLK 3.3.5a (build 12340). Look up items, loot, quests, spells, and Lua APIs for private server play and addon development.",
   "keywords": [
     "12340",
