@@ -25,7 +25,7 @@ The [bundled snapshot](data/manifest.json) contains **1,996,325 records across 3
 - **Achievements and rewards:** Achievement categories, criteria and conditions, titles, and item or mail rewards where recorded.
 - **Client assets and presentation:** Model and display IDs, animations, spell visuals, sounds, music, lighting, and terrain metadata.
 - **Addon API:** Lua functions, events, widgets, and methods.
-- **Client memory offsets:** 788 documented [Windows x86 build 12340](docs/offsets/windows-x86.md) entries, covering object management, spell functions, Lua and FrameScript, client database lookups, UI widgets, movement, networking, and other client subsystems. Entries preserve uncertainty notes from the references.
+- **Client memory offsets:** 788 documented [Windows x86 build 12340](https://github.com/denisdasilvarocha/wotlk-data-mcp/blob/main/docs/offsets/windows-x86.md) entries, covering object management, spell functions, Lua and FrameScript, client database lookups, UI widgets, movement, networking, and other client subsystems. Search and record lookups flag documented uncertainty and omit addresses for symbols marked absent.
 
 ## Installation
 

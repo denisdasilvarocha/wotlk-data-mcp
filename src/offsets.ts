@@ -1,3 +1,4 @@
+import { offsetSummary } from './offset-evidence.ts'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -75,16 +76,12 @@ function declarations(markdown: string): Declaration[] {
 }
 
 function address(row: Declaration): StaticValue {
-  const uncertainty = /\*\*(?:uncertain|label unverified|not present[^*]*)\*\*[^\n]+/i.exec(
-    row.note ?? ''
-  )?.[0]
   return {
     qualifiedName: `${row.namespace}::${row.name}`,
     name: row.name,
     value: row.value,
     kind: 'address',
-    note: row.note,
-    uncertainty
+    note: row.note
   }
 }
 
@@ -123,20 +120,25 @@ function offsetRecord(
   imageBase: string,
   contextSource: string
 ): CatalogRecord {
+  const summary = offsetSummary(
+    {
+      qualifiedName: symbol.qualifiedName,
+      subsystem,
+      value: symbol.value,
+      kind: symbol.kind,
+      platform: 'Windows x86',
+      build: 12340,
+      ...(symbol.uncertainty ? { uncertainty: symbol.uncertainty } : {})
+    },
+    symbol.note
+  )
   return {
     type: 'offset',
     id: symbol.qualifiedName,
     name: symbol.name,
     source,
     locator: `${file}:${row.line}`,
-    summary: {
-      qualifiedName: symbol.qualifiedName,
-      subsystem,
-      value: symbol.value,
-      kind: symbol.kind,
-      platform: 'Windows x86',
-      build: 12340
-    },
+    summary,
     detail: {
       section: row.section,
       addressConvention:
@@ -145,7 +147,8 @@ function offsetRecord(
         ? { preferredImageBase: imageBase, conventionSource: contextSource }
         : {}),
       ...(symbol.note ? { note: symbol.note } : {}),
-      ...(symbol.uncertainty ? { uncertainty: symbol.uncertainty } : {}),
+      ...(summary.uncertainty ? { uncertainty: summary.uncertainty } : {}),
+      ...(summary.availability === 'absent' ? { declaredValue: symbol.value } : {}),
       ...(symbol.observedIn ? { observedIn: symbol.observedIn } : {})
     }
   }
@@ -201,11 +204,12 @@ export function importOffsets(directory: string, writer: CatalogWriter): void {
       .filter((entry) => entry.isFile())
       .map((entry) => entry.name)
   )
+  files.delete('windows-x86.md')
   for (const file of catalogFiles) {
     const subsystem = file.slice(0, -3)
     const source = `offsets:${file}`
     const input = join(directory, file)
-    if (!files.has(file)) {
+    if (!files.delete(file)) {
       sources.push({
         id: source,
         revision: 'windows-x86-12340',
@@ -242,6 +246,21 @@ export function importOffsets(directory: string, writer: CatalogWriter): void {
       status: 'loaded',
       rows: records.length - start,
       types: ['offset']
+    })
+  }
+  for (const file of files) {
+    if (!/\.md$/i.test(file)) {
+      continue
+    }
+    const input = join(directory, file)
+    sources.push({
+      id: `offsets:${file}`,
+      ...fileMetadata(input, readFileSync(input)),
+      purpose: 'Supplementary offset reference.',
+      status: 'skipped',
+      rows: 0,
+      reason: 'Not a supported offset declaration source.',
+      types: []
     })
   }
 

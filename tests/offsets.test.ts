@@ -1,5 +1,8 @@
 import { importOffsets } from '../src/offsets.ts'
+import { detail, search } from '../src/query.ts'
 import { writeStarter } from '../src/starter.ts'
+import { createWriter } from '../src/storage.ts'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vite-plus/test'
 
@@ -87,9 +90,22 @@ test('the catalog keeps address and field conventions, uncertainty and duplicate
   expect(records.find((record) => record.name === 'HookScript')).toMatchObject({
     source: 'offsets:ui-widgets.md'
   })
-  expect(records.find((record) => record.name === 'tocfunction')).toMatchObject({
+  const absent = records.find((record) => record.name === 'tocfunction')
+  expect(absent).toMatchObject({
     source: 'offsets:lua.md',
-    detail: { uncertainty: expect.stringContaining('Not present in build 12340') }
+    summary: {
+      availability: 'absent',
+      uncertainty: expect.stringContaining('Not present in build 12340')
+    },
+    detail: {
+      declaredValue: '0x0084E1C0',
+      uncertainty: expect.stringContaining('Not present in build 12340')
+    }
+  })
+  expect(absent?.summary).not.toHaveProperty('value')
+  expect(records.find((record) => record.name === 'Timestamp')).toMatchObject({
+    summary: { uncertainty: expect.stringMatching(/^UNVERIFIED:/) },
+    detail: { uncertainty: expect.stringMatching(/^UNVERIFIED:/) }
   })
   expect(records.find((record) => record.name === 'GetObjectPtr')).toMatchObject({
     source: 'offsets:objects.md',
@@ -127,5 +143,46 @@ test('the catalog keeps address and field conventions, uncertainty and duplicate
       expect.objectContaining({ id: 'offsets:network.md', status: 'loaded' })
     ])
   )
-  expect(sources.filter((source) => source.status !== 'loaded')).toEqual([])
+  expect(sources.filter((source) => source.status !== 'loaded')).toEqual([
+    expect.objectContaining({
+      id: 'offsets:address-conventions.md',
+      status: 'skipped',
+      sha256: expect.stringMatching(/^[a-f\d]{64}$/),
+      reason: 'Not a supported offset declaration source.',
+      rows: 0,
+      types: []
+    })
+  ])
+})
+
+test('lookups warn about absent and unverified symbols in older snapshots', () => {
+  using db = new DatabaseSync(':memory:')
+  const writer = createWriter(db)
+  const absent: CatalogRecord = {
+    type: 'offset',
+    id: 'legacy:absent',
+    name: 'Absent Symbol',
+    source: 'offsets:example.md',
+    locator: 'example.md:1',
+    summary: { value: '0x1234' },
+    detail: { note: '**Not present in build 12340** — the address belongs to a different symbol' }
+  }
+  const uncertain: CatalogRecord = {
+    ...absent,
+    id: 'legacy:unverified',
+    name: 'Unverified Symbol',
+    locator: 'example.md:2',
+    detail: { note: 'UNVERIFIED: the label is not confirmed' }
+  }
+  writer.record(absent)
+  writer.record(uncertain)
+
+  const { records } = search(db, { types: ['offset'], query: 'Absent Symbol' })
+  expect(records[0]?.summary).toMatchObject({ availability: 'absent' })
+  expect(records[0]?.summary).not.toHaveProperty('value')
+  const compact = detail(db, { type: 'offset', id: absent.id }).record
+  expect(compact?.summary).toMatchObject({ availability: 'absent' })
+  expect(compact?.summary).not.toHaveProperty('value')
+  const full = detail(db, { type: 'offset', id: uncertain.id, view: 'full' }).record
+  expect(full?.detail?.uncertainty).toEqual(uncertain.detail?.note)
 })

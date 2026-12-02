@@ -10,6 +10,7 @@ import {
   sourceDomains,
   vendorItemPredicate
 } from './acquisition.ts'
+import { offsetSummary } from './offset-evidence.ts'
 import {
   cursorScope,
   decodeCursor,
@@ -166,6 +167,8 @@ const filterTypes = new Map<string, string>([
   ['spellRank', 'spell']
 ])
 const recordAliases = new Map<string, RecordKey>([['icc', { type: 'map', id: '631' }]])
+const offsetNote =
+  "CASE WHEN r.type = 'offset' THEN json_extract(r.detail, '$.note') END AS offset_note"
 const searchOrder = 'name_key, type, id'
 
 function directItemPredicate(filter: string): string {
@@ -256,11 +259,15 @@ function placeholders(length: number): string {
 }
 
 function recordSummary(row: Row): SearchSummary {
+  const type = textColumn(row, 'type')
+  const summary = row.summary === null ? undefined : parseObject(row, 'summary')
   return {
-    type: textColumn(row, 'type'),
+    type,
     id: textColumn(row, 'id'),
     name: textColumn(row, 'name'),
-    ...(row.summary === null ? {} : { summary: parseObject(row, 'summary') })
+    ...(summary && {
+      summary: type === 'offset' ? offsetSummary(summary, row.offset_note) : summary
+    })
   }
 }
 
@@ -829,7 +836,7 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
       WITH page AS MATERIALIZED (
         SELECT ${searchOrder} FROM records r ${where} ORDER BY ${searchOrder} LIMIT ?
       )
-      SELECT r.type, r.id, r.name, r.summary${includeEvidence ? ', r.source, r.locator' : ''}
+      SELECT r.type, r.id, r.name, r.summary, ${offsetNote}${includeEvidence ? ', r.source, r.locator' : ''}
       FROM page p JOIN records r ON (r.type, r.id) = (p.type, p.id)
       ORDER BY p.name_key, p.type, p.id
     `)
@@ -883,7 +890,8 @@ export function detail(db: DatabaseSync, args: DetailArgs): DetailResult | Compa
   if (view === 'compact') {
     const row = db
       .prepare(
-        'SELECT type, id, name, summary, source, locator FROM records WHERE type = ? AND id = ?'
+        `SELECT r.type, r.id, r.name, r.summary, r.source, r.locator, ${offsetNote}
+        FROM records r WHERE r.type = ? AND r.id = ?`
       )
       .get(type, id)
     return {
@@ -894,13 +902,23 @@ export function detail(db: DatabaseSync, args: DetailArgs): DetailResult | Compa
   if (view !== 'full') {
     throw new Error('view must be full or compact')
   }
-  const row = db.prepare('SELECT * FROM records WHERE type = ? AND id = ?').get(type, id)
+  const row = db
+    .prepare(`SELECT r.*, ${offsetNote} FROM records r WHERE r.type = ? AND r.id = ?`)
+    .get(type, id)
   const record = row
     ? {
         ...compactRecord(row),
         ...(row.detail === null ? {} : { detail: parseObject(row, 'detail') })
       }
     : null
+  if (row && record?.type === 'offset' && record.detail && record.summary) {
+    if (record.summary.uncertainty !== undefined) {
+      record.detail.uncertainty = record.summary.uncertainty
+    }
+    if (record.summary.availability === 'absent' && record.detail.declaredValue === undefined) {
+      record.detail.declaredValue = parseObject(row, 'summary').value
+    }
+  }
   const sourceRow = record && db.prepare('SELECT * FROM sources WHERE id = ?').get(record.source)
   const source = sourceRow ? sourceFromRow(sourceRow) : undefined
   if (source) {
@@ -1096,7 +1114,7 @@ export function relationships(
   const { sql: matchedRows, bindings, vendor } = relationshipRows(db, filters, { paginated: true })
   const rows = db
     .prepare(`
-    SELECT l.*, ${isOutgoing} AS outgoing, r.type, r.id, r.name, r.summary,
+    SELECT l.*, ${isOutgoing} AS outgoing, r.type, r.id, r.name, r.summary, ${offsetNote},
       coalesce(CASE WHEN l.relation = 'sells' THEN json_extract(l.detail, '$.locator') END,
         origin.locator) AS locator
     FROM (${matchedRows}) l

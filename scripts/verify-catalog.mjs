@@ -334,11 +334,14 @@ async function verifyCatalog(cli) {
           new Set(records.filter(({ name }) => name === 'GetRow').map(({ id }) => id)).size,
           2
         )
-        const { coverage } = await lookup('get_record', {
+        const id = 'WoWOffsets::ObjectManager::ClntObjMgr::GetObjectPtr'
+        const { coverage, record } = await lookup('get_record', {
           type: 'offset',
-          id: 'WoWOffsets::ObjectManager::ClntObjMgr::GetObjectPtr',
+          id,
           coverage: 'full'
         })
+        assert.equal(record?.id, id)
+        assert.equal(record?.source, 'offsets:objects.md')
         assert.deepEqual(coverage.domains, [{ type: 'offset', status: 'loaded' }])
         const castSpell = await lookup('search', {
           types: ['offset'],
