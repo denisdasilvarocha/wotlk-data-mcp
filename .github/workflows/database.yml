@@ -20,7 +20,7 @@ jobs:
     outputs:
       digest: ${{ steps.manifest.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: /data/manifest.json
@@ -39,7 +39,7 @@ jobs:
     concurrency:
       group: database-release-${{ needs.identify.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Publish database
