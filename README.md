@@ -124,6 +124,14 @@ The catalog identifies **Shadowmourne**, item level **284**, from `tdb:item_temp
 
 For names rather than IDs, ask for an exact match and specify the record type. When a name is shared, check rank, faction, or difficulty before choosing a result.
 
+If you suspect corruption in the downloaded catalog, close connected clients and run:
+
+```sh
+npx -y wotlk-data-mcp repair
+```
+
+This checks the managed cache against the packaged checksum and downloads a replacement only if needed. It does not change databases selected with `--db` or `WOTLK_DATA_DB`.
+
 ### Use a local snapshot
 
 If you already have a compatible build 12340 SQLite snapshot, append `--db` and its absolute path to the server's arguments, after `wotlk-data-mcp`. You can instead set `WOTLK_DATA_DB` in the server process environment. Restart the client after changing or replacing the snapshot. To use the cache in a fully offline setup, make the CLI and its dependencies available locally too; `npx` can contact npm independently of the catalog.

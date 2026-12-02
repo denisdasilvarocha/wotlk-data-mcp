@@ -6,11 +6,13 @@ import { isAbsolute, join } from 'node:path'
 import { parseArgs } from 'node:util'
 
 const usage = `wotlk-data-mcp [--db PATH]
+wotlk-data-mcp repair
 wotlk-data-mcp import [--lua DIR] [--world SQL] [--dbc DIR] [--offsets DIR] [--output PATH]
 
 Serve a read-only build 12340 reference over MCP stdio. Use --db or WOTLK_DATA_DB
 to select a database. Otherwise use a local snapshot or download the release
 database on the first query. For a private release, set WOTLK_DATA_GITHUB_TOKEN.
+Repair verifies the managed release cache, then redownloads it if needed.
 Import rebuilds the entire snapshot from the supplied inputs. Include every source
 you want to keep. Restart connected MCP clients after replacing their snapshot.`
 
@@ -22,6 +24,13 @@ async function main(): Promise<void> {
   const local = join(dataDirectory, '12340.sqlite')
   if (args.includes('--help') || args.includes('-h')) {
     process.stdout.write(`${usage}\n`)
+    return
+  }
+  if (args[0] === 'repair') {
+    parseArgs({ args: args.slice(1) })
+    const { getDatabase } = await import('./database.ts')
+    const path = await getDatabase(dataDirectory, manifest, { verify: true })
+    process.stdout.write(`Verified ${path}\n`)
     return
   }
   if (args[0] === 'import') {
