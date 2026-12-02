@@ -1,0 +1,15 @@
+WoWDBDefs DBC layout metadata
+=============================
+
+The build 12340 DBC layouts in src/dbc-layouts.json and their bundled copies
+are adapted from definitions by the WoWDBDefs contributors.
+
+Source: https://github.com/wowdev/WoWDBDefs/tree/8308f39154b540e71e7e6e896be1ae28261f4e8c/definitions
+Upstream notice: https://github.com/wowdev/WoWDBDefs/blob/8308f39154b540e71e7e6e896be1ae28261f4e8c/LICENSE.md
+License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+https://creativecommons.org/licenses/by-sa/4.0/
+
+The adaptation selects the WoW 3.3.5.12340 schemas, converts them to compact
+JSON field declarations, and adjusts sound references and packed color fields
+for that client build. The adapted layout metadata is licensed under the same
+CC BY-SA 4.0 license and is provided without warranties as described therein.

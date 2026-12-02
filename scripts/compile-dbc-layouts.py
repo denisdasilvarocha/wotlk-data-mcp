@@ -1,11 +1,14 @@
 """Freeze WoWDBDefs schema metadata for 3.3.5.12340.
 
-Run with the pinned WoWDBDefs checkout as the argument. This reads schema
-definitions only. The generated JSON is CC BY-SA 4.0 (see NOTICE).
+Run with a clean copy of the pinned WoWDBDefs definitions in a Git checkout.
+This reads schema definitions only. The generated JSON is CC BY-SA 4.0
+(see NOTICE).
 """
 
+import hashlib
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -25,8 +28,8 @@ def includes_build(line):
     return False
 
 
-def layout(path):
-    column_text, *versions = re.split(r"\n\s*\n", path.read_text(encoding="utf-8").strip())
+def layout(path, data):
+    column_text, *versions = re.split(r"\n\s*\n", data.decode("utf-8").strip())
     matches = [
         definition.splitlines()
         for definition in versions
@@ -77,11 +80,59 @@ def layout(path):
     return result
 
 
+def pinned_definitions(checkout):
+    git = ["git", "--no-replace-objects", "-C", str(checkout)]
+    head = subprocess.check_output([*git, "rev-parse", "--verify", "HEAD"]).decode().strip()
+    if head != REVISION:
+        raise ValueError(f"Expected WoWDBDefs revision {REVISION}; found {head}")
+    root = subprocess.check_output([*git, "rev-parse", "--show-toplevel"]).decode().strip()
+    if checkout.resolve() != Path(root).resolve():
+        raise ValueError("Expected the root of the WoWDBDefs checkout")
+
+    staged = subprocess.run(
+        [*git, "diff", "--cached", "--quiet", "--no-ext-diff", REVISION, "--", "definitions"],
+        check=False,
+    )
+    if staged.returncode == 1:
+        raise ValueError("Staged changes to the pinned WoWDBDefs definitions")
+    staged.check_returncode()
+
+    tree = subprocess.check_output([*git, "ls-tree", "-r", "-z", f"{REVISION}:definitions"])
+    expected = {}
+    for entry in tree.decode("utf-8").split("\0")[:-1]:
+        metadata, name = entry.split("\t", 1)
+        path = Path(name)
+        if path.suffix == ".dbd":
+            _, kind, oid = metadata.split()
+            if kind != "blob":
+                raise ValueError(f"Unexpected object type for pinned definition {path}")
+            expected[path] = oid
+
+    definitions = checkout / "definitions"
+    actual = {path.relative_to(definitions) for path in definitions.rglob("*.dbd")}
+    if definitions.is_symlink() or actual != expected.keys():
+        missing = ", ".join(sorted(path.as_posix() for path in expected.keys() - actual))
+        extra = ", ".join(sorted(path.as_posix() for path in actual - expected.keys()))
+        raise ValueError(f"Expected pinned DBD files (missing: {missing}; additional: {extra})")
+
+    for relative in sorted(expected, key=lambda path: path.as_posix().lower()):
+        path = definitions / relative
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Expected a regular DBD file: {relative}")
+        data = path.read_bytes()
+        # A Git blob ID hashes its type and size header followed by its exact bytes.
+        blob = hashlib.sha1(f"blob {len(data)}\0".encode("ascii"))
+        blob.update(data)
+        if blob.hexdigest() != expected[relative]:
+            raise ValueError(f"Modified DBD file: {relative}")
+        yield path, data
+
+
 def main():
-    definitions = Path(sys.argv[1]) / "definitions"
+    checkout = Path(sys.argv[1])
     tables = {}
-    for path in sorted(definitions.glob("*.dbd"), key=lambda p: p.name.lower()):
-        fields = layout(path)
+    for path, data in pinned_definitions(checkout):
+        fields = layout(path, data)
         if fields:
             tables[path.stem] = fields
     if "Spell" not in tables:
