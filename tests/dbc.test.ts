@@ -117,13 +117,23 @@ test('links class zero and Wrath sounds without treating optional zero IDs as re
     writeFileSync(join(directory, 'build.info'), '12340')
     writeFileSync(join(directory, 'Item.dbc'), wdbc(8, 32, [words(8, { 0: 7 })]))
     writeFileSync(join(directory, 'ItemClass.dbc'), wdbc(20, 80, [words(20, {})]))
+    writeFileSync(join(directory, 'ItemSubClass.dbc'), wdbc(44, 176, [words(44, { 1: 2 })]))
+    writeFileSync(join(directory, 'ItemSubClassMask.dbc'), wdbc(19, 76, [words(19, { 1: 4 })]))
     writeFileSync(join(directory, 'NPCSounds.dbc'), wdbc(5, 20, [words(5, { 0: 2, 2: 9 })]))
     writeFileSync(join(directory, 'SoundEntries.dbc'), wdbc(30, 120, [words(30, { 0: 9 })]))
     importDbc(directory, createWriter(db))
 
-    expect(relationships(db, { type: 'item-client', id: '7' }).links).toMatchObject([
-      { relation: 'class-id', toType: 'item-class', toId: '0', targetAvailable: true }
-    ])
+    for (const [type, id] of [
+      ['item-client', '7'],
+      ['item-sub-class', '0:2'],
+      ['item-sub-class-mask', '0']
+    ]) {
+      const { links } = relationships(db, { type, id })
+      expect(links).toMatchObject([
+        { relation: 'class-id', toType: 'item-class', toId: '0', targetAvailable: true }
+      ])
+      expect(links?.[0]?.detail).toBeUndefined()
+    }
     expect(relationships(db, { type: 'npc-sounds', id: '2' }).links).toMatchObject([
       {
         relation: 'sound-id',

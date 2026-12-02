@@ -10,6 +10,13 @@ import type { DbcFields } from './dbc-links.ts'
 const build = 12340
 const headerBytes = 20
 const localizedColumns = 17
+const zeroMapReferences = new Set([
+  'Continent',
+  'ContinentID',
+  'MapID',
+  'CorpseMapID',
+  'DisplayMapID'
+])
 
 const types: Record<string, string> = {
   Achievement_Criteria: 'achievement-criteria',
@@ -458,14 +465,13 @@ function writeReferences(
       continue
     }
     const fieldValue = fields[field.name]
-    const values = Array.isArray(fieldValue) ? fieldValue : [fieldValue]
+    const isArray = Array.isArray(fieldValue)
     const allowsZero =
-      (toType === 'map' &&
-        ['Continent', 'ContinentID', 'MapID', 'CorpseMapID', 'DisplayMapID'].includes(
-          field.name
-        )) ||
-      (layout.table === 'Item' && field.name === 'ClassID')
-    for (const [index, value] of values.entries()) {
+      (toType === 'map' && zeroMapReferences.has(field.name)) ||
+      (field.target === 'ItemClass' && field.targetKey === 'ClassID')
+    const count = isArray ? fieldValue.length : 1
+    for (let index = 0; index < count; index += 1) {
+      const value = isArray ? fieldValue[index] : fieldValue
       if (typeof value === 'number' && (value > 0 || (allowsZero && value === 0))) {
         writer.link({
           fromType: layout.type,
@@ -474,7 +480,7 @@ function writeReferences(
           toType,
           toId: String(value),
           source,
-          detail: Array.isArray(fieldValue) ? { slot: index + 1 } : undefined
+          detail: isArray ? { slot: index + 1 } : undefined
         })
       }
     }
@@ -503,14 +509,18 @@ function readRows(
     const unverified: DbcFields = {}
     for (const field of layout.fields) {
       const offset = start + field.offset
-      const values = []
-      for (let index = 0; index < field.count; index += 1) {
-        values.push(
-          readField(data, offset + index * field.stride, field, strings, cache, decoder, locator)
-        )
-      }
       const destination = field.uncertain ? unverified : fields
-      destination[field.name] = field.count === 1 ? values[0] : values
+      if (field.count === 1) {
+        destination[field.name] = readField(data, offset, field, strings, cache, decoder, locator)
+      } else {
+        const values = []
+        for (let index = 0; index < field.count; index += 1) {
+          values.push(
+            readField(data, offset + index * field.stride, field, strings, cache, decoder, locator)
+          )
+        }
+        destination[field.name] = values
+      }
     }
 
     const id =
