@@ -395,6 +395,7 @@ test('filters trainer lessons by learned spell, rank text, or cast spell', () =>
   write('trainer_spell', { TrainerId: 7, SpellId: 777, ReqSkillLine: 393, MoneyCost: 10 })
   write('trainer_spell', { TrainerId: 7, SpellId: 99 })
   write('trainer_spell', { TrainerId: 7, SpellId: 999 })
+  write('trainer_spell', { TrainerId: 7, SpellId: 78 })
   writer.link({
     fromType: 'trainer',
     fromId: '7',
@@ -417,6 +418,8 @@ test('filters trainer lessons by learned spell, rank text, or cast spell', () =>
   for (const [id, name, subtext] of [
     ['72', 'Skinning', 'Apprentice'],
     ['73', 'Skinning Technique', ''],
+    ['74', 'Skinning Pet Technique', ''],
+    ['78', 'Train Pet', ''],
     ['777', 'Apprentice Skinner', ''],
     ['99', 'Frostbolt', 'Rank 2']
   ]) {
@@ -429,14 +432,22 @@ test('filters trainer lessons by learned spell, rank text, or cast spell', () =>
       locator: `Spell:${id}`
     })
   }
-  for (const toId of ['72', '73', '72']) {
+  for (const [fromId, toId, effect] of [
+    ['777', '72', 57],
+    ['777', '72', 36],
+    ['777', '73', 36],
+    ['777', '72', 36],
+    ['777', '74', 57],
+    ['78', '74', 57]
+  ] as const) {
     writer.link({
       fromType: 'spell',
-      fromId: '777',
+      fromId,
       relation: 'learns-spell',
       toType: 'spell',
       toId,
-      source: 'dbc:Spell.dbc'
+      source: 'dbc:Spell.dbc',
+      detail: { effect }
     })
   }
 
@@ -487,6 +498,10 @@ test('filters trainer lessons by learned spell, rank text, or cast spell', () =>
       lesson: { castSpell: { id: '99' } }
     }
   ])
+  expect(trainerSpells(db, { id: '40', query: '78' }).spells).toMatchObject([
+    { spell: { id: '78', name: 'Train Pet' }, lesson: { castSpell: { id: '78' } } }
+  ])
+  expect(trainerSpells(db, { id: '40', query: '74' }).spells).toEqual([])
   expect(trainerSpells(db, { id: '40', query: '999' }).spells).toMatchObject([
     { spell: { id: '999', name: null, evidence: null }, lesson: { id: '7:999' } }
   ])

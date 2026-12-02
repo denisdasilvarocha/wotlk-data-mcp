@@ -676,9 +676,11 @@ const trainerLessons = `
     LEFT JOIN links AS learn INDEXED BY links_from ON
       learn.from_type = 'spell' AND learn.from_id = cast_link.to_id AND
       learn.relation = 'learns-spell' AND learn.to_type = 'spell' AND
+      json_extract(learn.detail, '$.effect') = 36 AND
       NOT EXISTS (SELECT 1 FROM links AS earlier INDEXED BY links_from
         WHERE earlier.from_type = 'spell' AND earlier.from_id = cast_link.to_id AND
           earlier.relation = 'learns-spell' AND earlier.to_type = 'spell' AND
+          json_extract(earlier.detail, '$.effect') = 36 AND
           earlier.to_id = learn.to_id AND earlier.link_id < learn.link_id)
     LEFT JOIN records AS spell ON spell.type = 'spell' AND spell.id = coalesce(learn.to_id, cast_link.to_id)
     LEFT JOIN records AS cast_spell ON cast_spell.type = 'spell' AND cast_spell.id = cast_link.to_id
