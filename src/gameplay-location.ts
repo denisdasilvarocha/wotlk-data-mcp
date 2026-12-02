@@ -1,7 +1,6 @@
 import type { CatalogRecord } from './catalog-types.ts'
-import type { DatabaseSync, SQLOutputValue, StatementSync } from 'node:sqlite'
-
-type Row = Record<string, SQLOutputValue>
+import type { Row } from './query-primitives.ts'
+import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
 interface MapBounds {
   mapId: number
@@ -78,6 +77,7 @@ const defaultSpawnLimit = 16
 const zoneMapCandidateLimit = 3
 const cityFlags = 0x108
 const pointOfInterestRadius = 100
+const boundsByCatalog = new WeakMap<DatabaseSync, Map<number, MapBounds[]>>()
 
 function finite(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
@@ -155,7 +155,7 @@ function mapBounds(row: Row): MapBounds | undefined {
   }
 }
 
-function allMapBounds(db: DatabaseSync): MapBounds[] {
+function loadMapBounds(db: DatabaseSync): Map<number, MapBounds[]> {
   const rows = db
     .prepare(`
     SELECT w.id, w.source, w.locator,
@@ -183,7 +183,28 @@ function allMapBounds(db: DatabaseSync): MapBounds[] {
     ORDER BY w.id
   `)
     .all()
-  return rows.flatMap((row) => mapBounds(row) ?? [])
+  const byMap = new Map<number, MapBounds[]>()
+  for (const row of rows) {
+    const bounds = mapBounds(row)
+    if (bounds) {
+      const map = byMap.get(bounds.mapId)
+      if (map) {
+        map.push(bounds)
+      } else {
+        byMap.set(bounds.mapId, [bounds])
+      }
+    }
+  }
+  return byMap
+}
+
+function boundsForMap(db: DatabaseSync, mapId: number): MapBounds[] | undefined {
+  let bounds = boundsByCatalog.get(db)
+  if (!bounds) {
+    bounds = loadMapBounds(db)
+    boundsByCatalog.set(db, bounds)
+  }
+  return bounds.get(mapId)
 }
 
 function areaRef(id: number, row: Row | undefined): AreaRef {
@@ -251,10 +272,10 @@ function nearbyPointOfInterest(
 }
 
 function spawnLocation(
+  db: DatabaseSync,
   row: Row,
   lookup: StatementSync,
-  pointsOfInterest: StatementSync,
-  bounds: MapBounds[]
+  pointsOfInterest: StatementSync
 ): SpawnLocation | undefined {
   if (
     typeof row.id !== 'string' ||
@@ -294,14 +315,14 @@ function spawnLocation(
     return location
   }
 
-  const candidates = bounds.flatMap((bound) => {
-    if (bound.mapId !== mapId || (zoneId && bound.zoneId !== zoneId)) {
+  const candidates = boundsForMap(db, mapId)?.flatMap((bound) => {
+    if (zoneId && bound.zoneId !== zoneId) {
       return []
     }
     const coordinates = project(bound, x, y)
     return coordinates ? [{ city: bound.city, coordinates }] : []
   })
-  if (candidates.length === 0) {
+  if (!candidates?.length) {
     return location
   }
 
@@ -420,10 +441,9 @@ export function npcFacts(
     WHERE squaredDistance <= $squaredRadius
     ORDER BY squaredDistance, id
   `)
-  const bounds = allMapBounds(db)
   return {
     spawnCount: typeof count === 'number' ? count : rows.length,
     spawnLimit,
-    spawns: rows.flatMap((row) => spawnLocation(row, lookup, pointsOfInterest, bounds) ?? [])
+    spawns: rows.flatMap((row) => spawnLocation(db, row, lookup, pointsOfInterest) ?? [])
   }
 }

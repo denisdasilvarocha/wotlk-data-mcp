@@ -88,6 +88,28 @@ describe('NPC gameplay locations', () => {
     })
   })
 
+  it('skips projection without coordinates and distinguishes bounds on different maps', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    const spawn = createWorldRowWriter(writer)
+    spawn('creature', { guid: 23, id: 1, map: 0 })
+    expect(npcFacts(db, { type: 'npc-spawn', id: '23' })?.spawns).toMatchObject([
+      { spawnId: '23', zoneMapStatus: 'unavailable' }
+    ])
+
+    bounds(writer, '12', 'Elwynn', 0)
+    bounds(writer, '14', 'Durotar', 1)
+    for (const [guid, map, zoneId] of [
+      [24, 0, 12],
+      [25, 1, 14]
+    ]) {
+      spawn('creature', { guid, id: 1, map, position_x: 100, position_y: 800, position_z: 55 })
+      expect(npcFacts(db, { type: 'npc-spawn', id: String(guid) })?.spawns).toMatchObject([
+        { zoneMapStatus: 'estimated-zone', estimatedZoneMap: { zoneId } }
+      ])
+    }
+  })
+
   it('projects the Kendor spawn into Stormwind rather than treating the zone as recorded', () => {
     using db = new DatabaseSync(':memory:')
     const writer = createWriter(db)
