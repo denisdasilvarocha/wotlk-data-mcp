@@ -1,5 +1,6 @@
-import { parseObject, stringArg, textColumn } from './query.ts'
+import { parseObject, stringArg, textColumn } from './query-primitives.ts'
 
+import type { Row } from './query-primitives.ts'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 
 interface CraftingArgs {
@@ -60,8 +61,6 @@ interface Plan {
   shoppingList: Amount[]
   issues: Issue[]
 }
-
-type Row = Record<string, SQLOutputValue>
 
 function ref(row: Row): Ref {
   return {

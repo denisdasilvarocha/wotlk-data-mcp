@@ -1,4 +1,6 @@
 import {
+  acquisitionDetail,
+  createsItemFilter,
   derivedVendorSales,
   directFilters,
   directVendorItemPredicate,
@@ -8,17 +10,25 @@ import {
   sourceDomains,
   vendorItemPredicate
 } from './acquisition.ts'
-import { createHash } from 'node:crypto'
+import {
+  cursorScope,
+  decodeCursor,
+  encodeCursor,
+  isObject,
+  normalizeApostrophes,
+  pageSize,
+  parseObject,
+  stringArg,
+  textColumn
+} from './query-primitives.ts'
 
 import type { CatalogLink, CatalogRecord, Source } from './catalog-types.ts'
-import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite'
+import type { Row } from './query-primitives.ts'
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 
-const defaultPageSize = 20
-const maximumPageSize = 100
 const importCommand =
   'wotlk-data-mcp import [--lua DIR] [--dbc DIR] [--world SQL] [--offsets DIR] [--output PATH]'
 
-type Row = Record<string, SQLOutputValue>
 type CoverageStatus = 'loaded' | 'partial' | 'missing'
 type CoverageMode = 'full' | 'compact'
 type Direction = 'outgoing' | 'incoming'
@@ -156,8 +166,14 @@ const filterTypes = new Map<string, string>([
   ['spellRank', 'spell']
 ])
 const recordAliases = new Map<string, RecordKey>([['icc', { type: 'map', id: '631' }]])
-const apostrophes = /[‘’]/g
 const searchOrder = 'name_key, type, id'
+
+function directItemPredicate(filter: string): string {
+  return `EXISTS (SELECT 1 FROM links WHERE to_type = 'item' AND to_id = r.id AND ${filter})`
+}
+
+const craftItemPredicate = directItemPredicate(directFilters.craft)
+const legacyCraftItemPredicate = directItemPredicate(createsItemFilter)
 
 const typeAliases = new Map([
   ['achievements', 'achievement'],
@@ -216,18 +232,6 @@ const linkTypesQuery = `
   UNION SELECT type FROM to_types WHERE type IS NOT NULL
 `
 
-export function stringArg(value: unknown, label: string, max = 256): string {
-  if (
-    typeof value !== 'string' ||
-    value.length === 0 ||
-    value.length > max ||
-    value.includes('\0')
-  ) {
-    throw new Error(`${label} must be a nonempty string of at most ${max} characters`)
-  }
-  return value
-}
-
 function normalizeType(value: string): string {
   const type = stringArg(value, 'type')
   const normalized = type
@@ -247,65 +251,8 @@ function normalizeTypes(types: string[] | undefined): string[] | undefined {
   return [...new Set(types.map(normalizeType))].toSorted()
 }
 
-export function pageSize(limit = defaultPageSize): number {
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > maximumPageSize) {
-    throw new Error(`limit must be an integer from 1 to ${maximumPageSize}`)
-  }
-  return limit
-}
-
-export function cursorScope(parts: unknown[]): string {
-  return createHash('sha256').update(JSON.stringify(parts)).digest('base64url')
-}
-
-export function encodeCursor(scope: string, ...position: string[]): string {
-  return Buffer.from(JSON.stringify([scope, ...position])).toString('base64url')
-}
-
-export function decodeCursor(cursor: string, scope: string, positionSize: number): string[] {
-  if (typeof cursor !== 'string' || cursor.length > 4096 || !/^[\w-]+$/.test(cursor)) {
-    throw new Error('Invalid cursor')
-  }
-  try {
-    const bytes = Buffer.from(cursor, 'base64url')
-    const data: unknown = JSON.parse(bytes.toString())
-    if (
-      bytes.toString('base64url') === cursor &&
-      Array.isArray(data) &&
-      data[0] === scope &&
-      data.length === positionSize + 1 &&
-      data.every((value: unknown): value is string => typeof value === 'string' && value.length > 0)
-    ) {
-      return data.slice(1)
-    }
-  } catch {
-    throw new Error('Invalid cursor')
-  }
-  throw new Error('Invalid cursor for this query')
-}
-
 function placeholders(length: number): string {
   return Array.from({ length }, () => '?').join(', ')
-}
-
-export function textColumn(row: Row, key: string): string {
-  const value = row[key]
-  if (typeof value !== 'string') {
-    throw new Error(`Invalid catalog text column: ${key}`)
-  }
-  return value
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-export function parseObject(row: Row, key: string): Record<string, unknown> {
-  const value: unknown = JSON.parse(textColumn(row, key))
-  if (!isObject(value)) {
-    throw new Error(`Invalid catalog object column: ${key}`)
-  }
-  return value
 }
 
 function recordSummary(row: Row): SearchSummary {
@@ -617,7 +564,8 @@ function configureFilters(
       } else if (value === 'vendor') {
         acquisitionCondition = vendorItemPredicate
       } else if (value === 'craft' || value === 'quest') {
-        acquisitionCondition = `EXISTS (SELECT 1 FROM links WHERE to_type = 'item' AND to_id = r.id AND ${directFilters[value]})`
+        acquisitionCondition =
+          value === 'craft' ? craftItemPredicate : directItemPredicate(directFilters.quest)
       } else {
         throw new Error('acquisitionMethod must be craft, vendor, quest, or loot')
       }
@@ -757,7 +705,7 @@ function suggestRecords(
     const prefix = `${pivot.slice(0, 2)}*`
     for (const statement of statements) {
       for (const row of statement.all(...leadingType, prefix, pivot, ...filters.values)) {
-        const key = textColumn(row, 'name_key').replaceAll(apostrophes, "'")
+        const key = normalizeApostrophes(textColumn(row, 'name_key'))
         if (Math.abs(key.length - query.length) > maxDistance) {
           continue
         }
@@ -822,7 +770,7 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
   const query =
     args.query === undefined || args.query === ''
       ? ''
-      : stringArg(args.query, 'query').trim().toLowerCase().replaceAll(apostrophes, "'")
+      : normalizeApostrophes(stringArg(args.query, 'query').trim().toLowerCase())
   const limit = pageSize(args.limit)
   const match = args.match ?? 'contains'
   if (match !== 'contains' && match !== 'exact' && match !== 'prefix') {
@@ -836,10 +784,13 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
     'search',
     query,
     types,
-    // Keep positions from direct-only vendor searches valid after adding seasonal stock.
-    conditions.map((condition) =>
-      condition === vendorItemPredicate ? directVendorItemPredicate : condition
-    ),
+    // Keep existing cursors valid as acquisition evidence grows.
+    conditions.map((condition) => {
+      if (condition === vendorItemPredicate) {
+        return directVendorItemPredicate
+      }
+      return condition === craftItemPredicate ? legacyCraftItemPredicate : condition
+    }),
     values,
     ...(match === 'contains' ? [] : [match])
   ])
@@ -1013,24 +964,36 @@ function relationshipFilters(args: RelationshipArgs): RelationshipFilters {
 }
 
 function relationshipRows(
+  db: DatabaseSync,
   filters: RelationshipFilters,
-  { allRelations = false, paginated = false } = {}
-): string {
+  { allRelations = false, paginated = false } = {},
+  existingVendor?: ReturnType<typeof derivedVendorSales>
+): {
+  sql: string
+  bindings: Record<string, string>
+  vendor?: ReturnType<typeof derivedVendorSales>
+} {
   const predicate = allRelations ? filters.endpoint : filters.predicate
+  const bindings = allRelations ? filters.endpointBindings : filters.bindings
   const raw = `SELECT l.*, '' AS sale_key FROM links l WHERE ${predicate}${
     paginated ? ' AND l.link_id >= $linkId' : ''
   }`
   if (!allRelations && filters.relation !== undefined && filters.relation !== 'sells') {
-    return raw
+    return { sql: raw, bindings }
   }
   const { type, direction } = filters
   if (
     (type === 'item' && direction !== 'outgoing') ||
     ((type === 'npc' || type === 'npc-spawn') && direction !== 'incoming')
   ) {
-    return `${raw} UNION ALL SELECT * FROM (${derivedVendorSales(type)})`
+    const vendor = existingVendor ?? derivedVendorSales(db, type, filters.id)
+    return {
+      sql: `${raw} UNION ALL SELECT * FROM (${vendor.sql})`,
+      bindings: { ...bindings, ...vendor.bindings },
+      vendor
+    }
   }
-  return raw
+  return { sql: raw, bindings }
 }
 
 function relationshipContext(
@@ -1038,28 +1001,28 @@ function relationshipContext(
   filters: RelationshipFilters,
   relatedTypes: string[],
   coverageMode: CoverageMode,
-  firstPage: boolean
+  firstPage: boolean,
+  vendor?: ReturnType<typeof derivedVendorSales>
 ): RelationshipContext {
-  const { type, id, relation, endpointBindings } = filters
+  const { type, id, relation } = filters
   const context = lookupCoverage(db, {
     types: [...new Set([type, ...relatedTypes])],
     coverage: coverageMode
   })
-  const suggestions =
-    relation !== undefined && relatedTypes.length === 0 && firstPage
-      ? similarTerms(
-          relation
-            .trim()
-            .toLowerCase()
-            .replaceAll(/[\s_]+/g, '-'),
-          db
-            .prepare(
-              `SELECT DISTINCT l.relation FROM (${relationshipRows(filters, { allRelations: true })}) l`
-            )
-            .all(endpointBindings)
-            .map((row) => textColumn(row, 'relation'))
-        )
-      : []
+  let suggestions: string[] = []
+  if (relation !== undefined && relatedTypes.length === 0 && firstPage) {
+    const { sql, bindings } = relationshipRows(db, filters, { allRelations: true }, vendor)
+    suggestions = similarTerms(
+      relation
+        .trim()
+        .toLowerCase()
+        .replaceAll(/[\s_]+/g, '-'),
+      db
+        .prepare(`SELECT DISTINCT l.relation FROM (${sql}) l`)
+        .all(bindings)
+        .map((row) => textColumn(row, 'relation'))
+    )
+  }
   return {
     recordAvailable:
       db.prepare('SELECT 1 FROM records WHERE type = ? AND id = ?').get(type, id) !== undefined,
@@ -1088,13 +1051,13 @@ export function relationships(
   args: RelationshipArgs
 ): RelationshipSummary | RelationshipResult {
   const filters = relationshipFilters(args)
-  const { type, id, direction, relation, isOutgoing, bindings } = filters
+  const { type, id, direction, relation, isOutgoing } = filters
   const view = args.view ?? 'detail'
-  const matchedRows = relationshipRows(filters, { paginated: view === 'detail' })
   if (view === 'summary') {
     if (args.limit !== undefined || args.cursor !== undefined) {
       throw new Error('Summary view does not accept limit or cursor')
     }
+    const { sql: matchedRows, bindings, vendor } = relationshipRows(db, filters)
     const groups: RelationshipSummary['groups'] = db
       .prepare(`
       SELECT ${isOutgoing} AS outgoing, l.relation,
@@ -1117,7 +1080,8 @@ export function relationships(
         filters,
         groups.map(({ relatedType }) => relatedType),
         args.coverage ?? 'compact',
-        true
+        true,
+        vendor
       )
     }
   }
@@ -1129,6 +1093,7 @@ export function relationships(
   const position = args.cursor === undefined ? undefined : decodeCursor(args.cursor, scope, 1)[0]
   const anchor =
     position === undefined ? { $linkId: 1, $saleKey: '' } : saleCursorPosition(position)
+  const { sql: matchedRows, bindings, vendor } = relationshipRows(db, filters, { paginated: true })
   const rows = db
     .prepare(`
     SELECT l.*, ${isOutgoing} AS outgoing, r.type, r.id, r.name, r.summary,
@@ -1139,7 +1104,10 @@ export function relationships(
       r.type = CASE WHEN ${isOutgoing} THEN l.to_type ELSE l.from_type END AND
       r.id = CASE WHEN ${isOutgoing} THEN l.to_id ELSE l.from_id END
     )
-    LEFT JOIN records origin ON (l.relation = 'creates-item' OR (l.relation = 'reagent' AND l.source = 'dbc:Spell.dbc'))
+    LEFT JOIN records origin ON (
+      l.relation IN ('creates-item', 'transforms-into-item')
+      OR (l.relation = 'reagent' AND l.source = 'dbc:Spell.dbc')
+    )
       AND l.from_type = 'spell' AND (origin.type, origin.id) = (l.from_type, l.from_id)
       AND origin.source = l.source
     WHERE (l.link_id, l.sale_key) >= ($linkId, $saleKey)
@@ -1158,12 +1126,14 @@ export function relationships(
     filters,
     page.map((row) => textColumn(row, row.outgoing === 1 ? 'to_type' : 'from_type')),
     args.coverage ?? 'full',
-    position === undefined
+    position === undefined,
+    vendor
   )
   const links: Relationship[] = []
   for (const row of page) {
     const fromQuery = row.outgoing === 1
     const record = row.type === null ? null : recordSummary(row)
+    const linkDetail = acquisitionDetail(row, vendor)
     links.push({
       fromType: textColumn(row, 'from_type'),
       fromId: textColumn(row, 'from_id'),
@@ -1172,7 +1142,7 @@ export function relationships(
       toId: textColumn(row, 'to_id'),
       source: textColumn(row, 'source'),
       ...(typeof row.locator === 'string' && { locator: row.locator }),
-      ...(row.detail === null ? {} : { detail: parseObject(row, 'detail') }),
+      ...(linkDetail && { detail: linkDetail }),
       direction: fromQuery ? 'outgoing' : 'incoming',
       record,
       fromAvailable: fromQuery ? context.recordAvailable : record !== null,

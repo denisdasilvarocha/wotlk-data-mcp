@@ -1,4 +1,5 @@
 import {
+  acquisitionDetail,
   derivedVendorSales,
   directFilters,
   lootPaths,
@@ -8,7 +9,7 @@ import {
 } from './acquisition.ts'
 import { npcFacts } from './gameplay-location.ts'
 import {
-  coverage,
+  cursorId,
   cursorScope,
   decodeCursor,
   encodeCursor,
@@ -16,10 +17,12 @@ import {
   parseObject,
   stringArg,
   textColumn
-} from './query.ts'
+} from './query-primitives.ts'
+import { coverage } from './query.ts'
 
+import type { Row } from './query-primitives.ts'
 import type { CoverageResult } from './query.ts'
-import type { DatabaseSync, SQLOutputValue, StatementSync } from 'node:sqlite'
+import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
 interface PageArgs {
   id: string
@@ -124,8 +127,6 @@ export interface TrainerSpellsResult {
   coverage: CoverageResult
 }
 
-type Row = Record<string, SQLOutputValue>
-
 function text(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null
 }
@@ -165,14 +166,6 @@ function requiredRow(statement: StatementSync, id: string | number): Row {
     throw new Error('Missing catalog record referenced by a query result')
   }
   return row
-}
-
-function cursorId(value: string): number {
-  const id = Number(value)
-  if (!Number.isSafeInteger(id) || id < 0 || String(id) !== value) {
-    throw new Error('Invalid cursor position')
-  }
-  return id
 }
 
 function lootRows(
@@ -243,28 +236,34 @@ function vendorRows(
   scope: string,
   cursor: string | undefined,
   take: number
-): Row[] {
+): { rows: Row[]; vendor: ReturnType<typeof derivedVendorSales> } {
   const position = cursor === undefined ? undefined : decodeCursor(cursor, scope, 1)[0]
   const anchor =
     position === undefined ? { $linkId: 1, $saleKey: '' } : saleCursorPosition(position)
+  const vendor = derivedVendorSales(db, 'item', id)
   const rows = db
     .prepare(`
       SELECT * FROM (
         SELECT *, '' AS sale_key FROM links INDEXED BY links_to
         WHERE to_type = 'item' AND to_id = $id AND link_id >= $linkId AND ${directFilters.vendor}
-        UNION ALL SELECT * FROM (${derivedVendorSales('item')})
+        UNION ALL SELECT * FROM (${vendor.sql})
       )
       WHERE (link_id, sale_key) >= ($linkId, $saleKey)
       ORDER BY link_id, sale_key LIMIT $limit
     `)
-    .all({ $id: id, ...anchor, $limit: take + (position === undefined ? 0 : 1) })
+    .all({
+      $id: id,
+      ...anchor,
+      ...vendor.bindings,
+      $limit: take + (position === undefined ? 0 : 1)
+    })
   if (position !== undefined) {
     const last = rows.shift()
     if (saleCursorValue(last?.link_id, last?.sale_key) !== position) {
       throw new Error('Invalid cursor for this catalog')
     }
   }
-  return rows
+  return { rows, vendor }
 }
 
 function sellerLocation(
@@ -489,18 +488,21 @@ export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSource
 
   const page: { method: Method; row: Row; scope: string }[] = []
   let nextCursor: string | undefined
+  let vendor: ReturnType<typeof derivedVendorSales> | undefined
   for (const method of requested.slice(start)) {
     // Keep the original loot cursor format valid for both implicit and explicit loot lookups.
     const scope = cursorScope(
       method === 'loot' ? ['item-sources', id] : ['item-sources', id, method]
     )
     const take = limit - page.length + 1
-    const rows =
-      method === 'loot'
-        ? lootRows(db, id, scope, cursor, take)
-        : method === 'vendor'
-          ? vendorRows(db, id, scope, cursor, take)
-          : directRows(db, id, method, scope, cursor, take)
+    let rows: Row[]
+    if (method === 'loot') {
+      rows = lootRows(db, id, scope, cursor, take)
+    } else if (method === 'vendor') {
+      ;({ rows, vendor } = vendorRows(db, id, scope, cursor, take))
+    } else {
+      rows = directRows(db, id, method, scope, cursor, take)
+    }
     cursor = undefined
     for (const row of rows) {
       if (page.length === limit) {
@@ -547,7 +549,7 @@ export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSource
       const ownerId = textColumn(row, 'from_id')
       const owner = entity(record.get(type, ownerId), type, ownerId)
       const relation = textColumn(row, 'relation')
-      const detail = row.detail === null ? {} : parseObject(row, 'detail')
+      const detail = acquisitionDetail(row, vendor) ?? {}
       const source: DirectSource = {
         method,
         kind: method,

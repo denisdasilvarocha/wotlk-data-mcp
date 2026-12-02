@@ -386,6 +386,41 @@ describe('SQLite catalog queries', () => {
     ).toMatchObject({ relation: ['sells'] })
   })
 
+  it('chooses a canonical shortest route through many merging stock paths', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    function link(fromId: string, relation: string, toType: string, toId: string): void {
+      writer.link({ fromType: 'npc', fromId, relation, toType, toId, source: 'fixture' })
+    }
+    function share(seller: string, owner: string): void {
+      link(seller, 'shares-stock-with', 'npc', owner)
+    }
+    const layers = Array.from({ length: 16 }, (_, index) => [`a${index}`, `b${index}`])
+    link('owner', 'sells', 'item', '55')
+    const deepest = layers[layers.length - 1]
+    share(deepest[1], 'owner')
+    share(deepest[0], 'owner')
+    for (let index = layers.length - 1; index > 0; index--) {
+      for (const seller of layers[index - 1]) {
+        for (const owner of layers[index]) {
+          share(seller, owner)
+        }
+      }
+    }
+    share('start', layers[0][0])
+    share('start', layers[0][1])
+    share('owner', 'start')
+    const expected = [...layers.map(([first]) => first), 'owner'].map((toId) => ({ toId }))
+    const incoming = relationships(db, { type: 'item', id: '55', relation: 'sells', limit: 100 })
+    const out = relationships(db, { type: 'npc', id: 'start', relation: 'sells' })
+    expect(out.links).toMatchObject([
+      { toId: '55', detail: { stockOwnerId: 'owner', stockPath: expected } }
+    ])
+    expect(incoming.links.filter(({ fromId }) => fromId === 'start')).toMatchObject([
+      { detail: out.links[0].detail }
+    ])
+  })
+
   it('restricts numeric spell rank to the client rank label and includes row provenance', () => {
     using db = new DatabaseSync(':memory:')
     const writer = createWriter(db)

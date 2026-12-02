@@ -1,3 +1,5 @@
+import { craftingMaterials } from '../src/crafting.ts'
+import { relationships, search } from '../src/query.ts'
 import { itemSources, trainerSpells } from '../src/services.ts'
 import { createWriter } from '../src/storage.ts'
 import { createWorldRowWriter } from '../src/world-records.ts'
@@ -281,6 +283,62 @@ test('pages loot, sellers, crafting effects and quest rewards without losing the
   expect(itemSources(db, { id: '56', method: 'all' })).toMatchObject({
     status: 'unknown',
     sources: []
+  })
+})
+
+test('exposes item transformations as acquisition evidence, not profession recipes', () => {
+  using db = new DatabaseSync(':memory:')
+  const writer = createWriter(db)
+  const write = createWorldRowWriter(writer)
+  write('item_template', { entry: 55, name: 'Transformed Compass' })
+  writer.record({
+    type: 'spell',
+    id: '90',
+    name: 'Transform Compass',
+    source: 'dbc:Spell.dbc',
+    locator: 'Spell:90'
+  })
+  writer.link({
+    fromType: 'spell',
+    fromId: '90',
+    relation: 'transforms-into-item',
+    toType: 'item',
+    toId: '55',
+    source: 'dbc:Spell.dbc',
+    detail: { effectIndex: 0, effect: 34 }
+  })
+  for (const [relation, toType, toId] of [
+    ['spell', 'spell', '90'],
+    ['skill-line', 'skill-line', '197']
+  ]) {
+    writer.link({
+      fromType: 'skill-line-ability',
+      fromId: '1',
+      relation,
+      toType,
+      toId,
+      source: 'dbc'
+    })
+  }
+  expect(search(db, { filters: { acquisitionMethod: 'craft' } }).records).toMatchObject([
+    { id: '55', craftingSpells: [{ id: '90', locator: 'Spell:90' }] }
+  ])
+  expect(itemSources(db, { id: '55', method: 'craft' })).toMatchObject({
+    status: 'known',
+    sources: [
+      {
+        relation: 'transforms-into-item',
+        ownerEvidence: { locator: 'Spell:90' },
+        detail: { effectIndex: 0, effect: 34 }
+      }
+    ]
+  })
+  expect(
+    relationships(db, { type: 'item', id: '55', relation: 'transforms-into-item' }).links
+  ).toMatchObject([{ locator: 'Spell:90' }])
+  expect(craftingMaterials(db, { id: '55' })).toMatchObject({
+    status: 'unknown',
+    issues: [{ code: 'no-indexed-recipe', itemId: '55' }]
   })
 })
 
