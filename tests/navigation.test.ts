@@ -1,5 +1,5 @@
 import { coverage, detail, relationships, search } from '../src/query.ts'
-import { createWriter } from '../src/storage.ts'
+import { buildSearchIndex, createWriter } from '../src/storage.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vite-plus/test'
 
@@ -57,6 +57,48 @@ describe('catalog navigation', () => {
       '1',
       '1'
     ])
+  })
+
+  it('uses explicit numeric prefixes for names while keeping numeric ID lookups', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    add(writer, 'achievement', '870', '100000 Honorable Kills')
+    add(writer, 'achievement', '871', '100000 Other Kills')
+    add(writer, 'achievement', '100000', 'A Different Achievement')
+    const prefix = { query: '100000', match: 'prefix' as const, types: ['achievement'], limit: 1 }
+    const first = search(db, prefix)
+    expect(first.records.map(({ id }) => id)).toEqual(['870'])
+    expect(first.nextCursor).toBeDefined()
+    const second = search(db, { ...prefix, cursor: first.nextCursor })
+    expect(second.records.map(({ id }) => id)).toEqual(['871'])
+    expect(second.nextCursor).toBeUndefined()
+    expect(search(db, { query: '100000' }).records.map(({ id }) => id)).toEqual(['100000'])
+  })
+
+  it('shares substring paging between legacy scans and indexed literal matches', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    const query = `"King's[?]*"`
+    add(writer, 'item', '1', query)
+    add(writer, 'item', '2', `${query} Replica`)
+    add(writer, 'item', '3', 'Old "King’s[?]*"')
+    add(writer, 'item', '4', 'Rare "King‘s[?]*"')
+    add(writer, 'item', '5', 'Old "King’s[XX]*"')
+    add(writer, 'npc', '6', `Old ${query}`)
+    add(writer, 'item', '7', 'Old 😀?')
+    const args = { query, types: ['item'], limit: 1 }
+    const exact = search(db, args)
+    const prefix = search(db, { ...args, cursor: exact.nextCursor })
+    const scanned = search(db, { ...args, cursor: prefix.nextCursor })
+    expect([exact, prefix, scanned].map(({ records }) => records[0]?.id)).toEqual(['1', '2', '3'])
+    expect(scanned.nextCursor).toBeDefined()
+
+    buildSearchIndex(db)
+    expect(search(db, { ...args, cursor: prefix.nextCursor })).toEqual(scanned)
+    const last = search(db, { ...args, cursor: scanned.nextCursor })
+    expect(last.records.map(({ id }) => id)).toEqual(['4'])
+    expect(last.nextCursor).toBeUndefined()
+    expect(search(db, { query: '😀?' }).records.map(({ id }) => id)).toEqual(['7'])
   })
 
   it('treats name characters that are special to SQL patterns as literal text', () => {

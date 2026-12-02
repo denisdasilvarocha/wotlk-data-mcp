@@ -77,6 +77,24 @@ const schema = `
   CREATE INDEX IF NOT EXISTS links_to ON links (to_type, to_id, link_id);
 `
 
+export function buildSearchIndex(db: DatabaseSync): void {
+  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'record_name_search'").get()) {
+    return
+  }
+  // Keep the search keys, but store only trigram postings for the normalized name.
+  db.exec(`
+    CREATE VIRTUAL TABLE record_name_search USING fts5(
+      name, record_type UNINDEXED, record_id UNINDEXED,
+      tokenize = 'trigram case_sensitive 1', detail = none, columnsize = 0,
+      content = '', contentless_unindexed = 1
+    );
+    INSERT INTO record_name_search (rowid, name, record_type, record_id)
+      SELECT row_number() OVER (),
+        replace(replace(name_key, char(8216), ''''), char(8217), ''''), type, id
+      FROM records INDEXED BY records_by_name;
+  `)
+}
+
 function json(value: Record<string, unknown> | undefined): string | null {
   return value === undefined ? null : JSON.stringify(value)
 }

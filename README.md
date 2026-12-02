@@ -12,7 +12,7 @@ Look up items, quests, spells, world locations, client offsets and Lua APIs in a
 
 ## What data is included?
 
-The [bundled snapshot](data/manifest.json) contains **1,996,325 records across 345 record types** and **3,201,817 relationships**. It combines TrinityCore's TDB335.26091 world data, English (`enGB`) client DBC tables, MilkyWay Lua API documentation, and Windows x86 client references.
+The [bundled snapshot](data/manifest.json) contains **1,996,325 records across 345 record types** and **3,201,826 relationships**. It combines TrinityCore's TDB335.26091 world data, English (`enGB`) client DBC tables, MilkyWay Lua API documentation, and Windows x86 client references.
 
 - **Items and equipment:** Item stats and requirements, item sets, gems, enchants, random suffixes, currencies, and vendor costs in money, currencies, or trade-in items.
 - **Loot and acquisition:** Creature and chest drops, boss and difficulty variants, fishing, pickpocketing, skinning, prospecting, and milling. Also links items to vendors, quest rewards, and crafting recipes.
@@ -33,7 +33,7 @@ Use **Node.js 24.12.0 or later**. Your MCP client must be able to find `node` an
 
 The server is available on npm as [`wotlk-data-mcp`](https://www.npmjs.com/package/wotlk-data-mcp).
 
-No global installation is needed. The npm package does not bundle the SQLite catalog: the first lookup downloads the matching compressed snapshot from [GitHub Releases](https://github.com/denisdasilvarocha/wotlk-data-mcp/releases), verifies it, and caches about **2.6 GB** locally. Later catalog queries run offline. To skip the database download, [use an existing snapshot](#use-a-local-snapshot).
+No global installation is needed. The npm package does not bundle the SQLite catalog: the first lookup downloads the matching compressed snapshot from [GitHub Releases](https://github.com/denisdasilvarocha/wotlk-data-mcp/releases), verifies it, and caches about **3 GB** locally. Later catalog queries run offline. To skip the database download, [use an existing snapshot](#use-a-local-snapshot).
 
 Choose one setup below.
 
@@ -149,7 +149,7 @@ vp run build
 
 ### Run from a checkout
 
-To run from source, build as above, then restore the archive parts from the checkout. This writes or replaces `dist/catalog.sqlite` and needs about 2.6 GB of free space for the restored file.
+To run from source, build as above, then restore the archive parts from the checkout. This writes or replaces `dist/catalog.sqlite` and needs about 3 GB of free space for the restored file.
 
 ```sh
 node scripts/restore-catalog.mjs

@@ -2,30 +2,30 @@
   "build": 12340,
   "locale": "enGB",
   "records": 1996325,
-  "relationships": 3201817,
-  "bytes": 2609467392,
-  "sha256": "f64cebd8164acd1d63b4d4bac4eb68ab36b531377802b981a973c39cfcf26122",
+  "relationships": 3201826,
+  "bytes": 2740666368,
+  "sha256": "2c1d3b75bf5aadb7c81d92999f8ff85af90aa9823cb825faf0fb26632c58eb33",
   "distribution": "Approved by repository owner for distribution in this repository and npm package on 2026-11-29. Expanded client offset coverage approved for distribution on 2026-12-01.",
   "parts": [
     {
       "file": "catalog.sqlite.zst.001",
-      "sha256": "4424ef7a36c5ca0917a365f4c184457d3e0221ede992f1dec91695e6e1a08988"
+      "sha256": "b7971d0e19fa015c478dde174a9928f6b6f4cc52e36aa73328d3761ed1c0201b"
     },
     {
       "file": "catalog.sqlite.zst.002",
-      "sha256": "b007f5102305fe85893fb28299335b174a5aaed050c9c4c609631698c477543b"
+      "sha256": "02875f67dc537a65ec77d2722f545453b9ad15c9b61dbdd1880a49722de88644"
     },
     {
       "file": "catalog.sqlite.zst.003",
-      "sha256": "197a764f5213326afdb435209e80cf7b0e7737f6f63a99a7426e62112174320c"
+      "sha256": "16fd7f1aec37ad985624d31b7098d03d961fe30caa718821d3ae88b7207dd7de"
     },
     {
       "file": "catalog.sqlite.zst.004",
-      "sha256": "f08855d37ec0d6841a40ca1ea881533f5f291382287eab72ebcf61bfe86780ea"
+      "sha256": "8edbc0db0f91b31db279c72d804b96105afeaa33e31d5a92aed67f27e8b929bf"
     },
     {
       "file": "catalog.sqlite.zst.005",
-      "sha256": "b5e81f04c2437172d0df757fba481fa35ca513cd396bf5f64324b9688afac1b2"
+      "sha256": "3b1cd79dd9367fc31f54574d3bbddf84e576db19ea1c5387cfd788fc065b6653"
     }
   ]
 }

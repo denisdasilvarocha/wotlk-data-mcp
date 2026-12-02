@@ -3,7 +3,7 @@ import { importLua } from './lua.ts'
 import { writeMissing } from './missing.ts'
 import { importOffsets } from './offsets.ts'
 import { writeStarter } from './starter.ts'
-import { catalogApplicationId, createWriter } from './storage.ts'
+import { buildSearchIndex, catalogApplicationId, createWriter } from './storage.ts'
 import { importWorld } from './world.ts'
 import {
   chmodSync,
@@ -89,6 +89,7 @@ export async function importSnapshot(output: string, inputs: Inputs): Promise<vo
       if (inputs.world) {
         await importWorld(inputs.world, writer)
       }
+      buildSearchIndex(db)
       db.exec('ANALYZE; COMMIT')
     } finally {
       db.close()

@@ -617,6 +617,7 @@ function configureFilters(
 interface SearchPredicate {
   conditions: string[]
   values: SQLInputValue[]
+  substring?: true
 }
 
 function searchTiers(
@@ -627,7 +628,7 @@ function searchTiers(
   if (!query) {
     return [{ conditions: [], values: [] }]
   }
-  if (/^[0-9]+$/.test(query)) {
+  if (match !== 'prefix' && /^[0-9]+$/.test(query)) {
     return [{ conditions: ['id_key = ?'], values: [query] }]
   }
 
@@ -665,9 +666,27 @@ function searchTiers(
     },
     {
       conditions: [...substring.conditions, ...exclusions],
-      values: [...substring.values, exactKey, ...aliasValues]
+      values: [...substring.values, exactKey, ...aliasValues],
+      substring: true
     }
   ]
+}
+
+function substringCandidate(db: DatabaseSync, query: string): string | undefined {
+  const chars = Array.from(query)
+  const last = chars.length - 3
+  if (
+    last < 0 ||
+    !db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'record_name_search'").get()
+  ) {
+    return undefined
+  }
+  // Intersect a few required trigrams; the normal substring predicate still
+  // verifies the whole string. This avoids positional postings in the index.
+  const grams = new Set(
+    [0, last >>> 1, last].map((start) => chars.slice(start, start + 3).join(''))
+  )
+  return [...grams].map((gram) => `"${gram.replaceAll('"', '""')}"`).join(' ')
 }
 
 type SuggestedRecord = Pick<CatalogRecord, 'type' | 'id' | 'name'>
@@ -830,11 +849,18 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
       tierValues.push(anchor.name_key, ...cursor)
     }
     const where = tierConditions.length > 0 ? `WHERE ${tierConditions.join(' AND ')}` : ''
+    const candidate = tier.substring ? substringCandidate(db, query) : undefined
+    const from = candidate
+      ? 'record_name_search(?) AS c CROSS JOIN records r ON (r.type, r.id) = (c.record_type, c.record_id)'
+      : 'records r'
+    if (candidate) {
+      tierValues.unshift(candidate)
+    }
     // Read record payloads only after selecting the page of keys.
     const rows = db
       .prepare(`
       WITH page AS MATERIALIZED (
-        SELECT ${searchOrder} FROM records r ${where} ORDER BY ${searchOrder} LIMIT ?
+        SELECT ${searchOrder} FROM ${from} ${where} ORDER BY ${searchOrder} LIMIT ?
       )
       SELECT r.type, r.id, r.name, r.summary, ${offsetNote}${includeEvidence ? ', r.source, r.locator' : ''}
       FROM page p JOIN records r ON (r.type, r.id) = (p.type, p.id)
