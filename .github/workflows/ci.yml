@@ -22,3 +22,5 @@ jobs:
       - run: vp check
       - run: vp test
       - run: vp run build
+      - name: Smoke test installed package
+        run: node tests/packed.mjs --fixture

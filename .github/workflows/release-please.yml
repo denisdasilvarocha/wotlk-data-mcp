@@ -12,7 +12,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
-      sha: ${{ steps.release.outputs.sha }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     permissions:
       contents: write
@@ -29,11 +28,21 @@ jobs:
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      database_digest: ${{ steps.manifest.outputs.digest }}
+      compressed_digest: ${{ steps.manifest.outputs.compressed_digest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ needs.release-please.outputs.sha }}
+          ref: refs/tags/${{ needs.release-please.outputs.tag_name }}
           persist-credentials: false
+      - name: Read tagged database digests
+        id: manifest
+        shell: bash
+        run: |
+          digest=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' data/manifest.json)
+          compressed=$(bash scripts/stream-catalog-parts.sh data | sha256sum)
+          printf 'digest=%s\ncompressed_digest=sha256:%s\n' "$digest" "${compressed%% *}" >> "$GITHUB_OUTPUT"
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
           node-version: '24'
@@ -41,6 +50,7 @@ jobs:
       - run: vp test
       - run: vp run build
       - name: Pack tagged version
+        shell: bash
         env:
           RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
         run: |
@@ -48,6 +58,8 @@ jobs:
           test "$RELEASE_TAG" = "v$version"
           archive=$(npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP")
           mv "$RUNNER_TEMP/$archive" "$RUNNER_TEMP/package.tgz"
+      - name: Smoke test installed release tarball
+        run: node tests/packed.mjs --fixture --archive "$RUNNER_TEMP/package.tgz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: npm-tarball
@@ -58,6 +70,7 @@ jobs:
     needs: pack
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       id-token: write
     steps:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -67,4 +80,18 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: npm-tarball
+      - name: Require published database asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.pack.outputs.database_digest }}
+          COMPRESSED_DIGEST: ${{ needs.pack.outputs.compressed_digest }}
+        run: |
+          tag="database-$DIGEST"
+          if ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" |
+            jq -e --arg digest "$COMPRESSED_DIGEST" \
+              '.draft == false and any(.assets[]; .name == "database" and .state == "uploaded" and .digest == $digest)' > /dev/null; then
+            echo "::error::Release $tag needs a published database asset matching the tagged snapshot. Run the Database release workflow, then rerun this job."
+            exit 1
+          fi
       - run: npm stage publish ./package.tgz --registry=https://registry.npmjs.org

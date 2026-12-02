@@ -8,6 +8,7 @@ on:
       - .github/workflows/database.yml
       - data/manifest.json
       - data/catalog.sqlite.zst.*
+      - scripts/stream-catalog-parts.sh
 
 permissions:
   contents: read
@@ -49,24 +50,20 @@ jobs:
         shell: bash
         run: |
           tag="database-$DIGEST"
-          if release=$(gh release view "$tag" --json isDraft,assets); then
-            if jq -e '.isDraft == false and any(.assets[]; .name == "database")' <<< "$release"; then
-              exit 0
-            fi
-          else
-            release=
-          fi
+          asset="$RUNNER_TEMP/database"
           jq -er '.parts[] | "\(.sha256)  \(.file)"' manifest.json | sha256sum --check --strict
-          jq -er '.parts[].file' manifest.json | while IFS= read -r part; do
-            cat -- "$part"
-          done > database
-          zstd -dc database | sha256sum --check <(printf '%s  -\n' "$DIGEST")
-          if [[ -n "$release" ]]; then
-            gh release upload "$tag" database --clobber
+          compressed=$(bash ../scripts/stream-catalog-parts.sh . | tee "$asset" | sha256sum)
+          zstd -dc "$asset" | sha256sum --check <(printf '%s  -\n' "$DIGEST")
+          if release=$(gh release view "$tag" --json isDraft,assets); then
+            if ! jq -e --arg digest "sha256:${compressed%% *}" \
+              'any(.assets[]; .name == "database" and .state == "uploaded" and .digest == $digest)' \
+              <<< "$release" > /dev/null; then
+              gh release upload "$tag" "$asset" --clobber
+            fi
             if jq -e '.isDraft' <<< "$release"; then
               gh release edit "$tag" --draft=false --latest=false
             fi
           else
-            gh release create "$tag" database --target "$GITHUB_SHA" --latest=false \
+            gh release create "$tag" "$asset" --target "$GITHUB_SHA" --latest=false \
               --title 'Build 12340 database' --notes 'Zstandard-compressed SQLite catalog.'
           fi
