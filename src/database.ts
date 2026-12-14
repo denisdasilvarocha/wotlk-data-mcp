@@ -118,7 +118,7 @@ async function downloadDatabase(output: string, snapshot: Snapshot): Promise<voi
   let bytes = 0
   await pipeline(
     response.body,
-    createZstdDecompress(),
+    createZstdDecompress({ chunkSize: 256 * 1024 }),
     async function* verify(chunks: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
       for await (const chunk of chunks) {
         bytes += chunk.length
@@ -155,12 +155,9 @@ export async function getDatabase(
   }
 
   mkdirSync(directory, { recursive: true, mode: 0o700 })
-  // Keep the lock inode in place. SQLite releases the writer lock on close or process exit.
   const lock = new DatabaseSync(join(directory, '.download-lock.sqlite'))
   try {
     await acquire(lock)
-    // Only the lock holder owns this staging path; remnants here have no live owner.
-    // Older versions' .download-* directories lack ownership information and are not touched.
     if (lstatSync(staging, { throwIfNoEntry: false })) {
       await rm(staging, { recursive: true, force: true })
     }
@@ -179,7 +176,6 @@ export async function getDatabase(
         const output = join(staging, assetName)
         await downloadDatabase(output, snapshot)
         await rename(output, database)
-        // Rename can update ctime, so record the fingerprint of the published file.
         current = fingerprint(database, snapshot)
         if (!current) {
           throw new Error('Published database changed before verification could be recorded.')

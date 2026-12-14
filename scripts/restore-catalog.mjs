@@ -27,7 +27,7 @@ try {
   let bytes = 0
   await pipeline(
     archiveParts(),
-    createZstdDecompress(),
+    createZstdDecompress({ chunkSize: 256 * 1024 }),
     async function* verify(chunks) {
       for await (const chunk of chunks) {
         bytes += chunk.length
