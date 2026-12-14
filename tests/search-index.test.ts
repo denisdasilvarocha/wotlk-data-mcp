@@ -61,6 +61,37 @@ describe('indexed search', () => {
     expect(results.map(({ records }) => records[0].id)).toEqual(['1', "King's", 'King’s', '2'])
   })
 
+  it('pages mixed apostrophes in name order and keeps pattern characters literal', () => {
+    using db = new DatabaseSync(':memory:')
+    const writer = createWriter(db)
+    for (const [id, name] of [
+      ['1', 'A’dal‘s Gift?'],
+      ['2', "A'dal’s Gift?"],
+      ['3', "A'dal's Gift?"],
+      ['4', "A'dal's Gifts"],
+      ['5', 'A‘dal’s Gift? Box'],
+      ['6', 'A‘dal’s Gift? Box’s Key']
+    ]) {
+      writer.record({
+        type: 'item',
+        id,
+        name,
+        source: 'test',
+        locator: id,
+        summary: { quality: 4 }
+      })
+    }
+    const args = { query: "A'dal's Gift?", filters: { quality: 4 }, limit: 1 }
+    const exact = pages(db, { ...args, match: 'exact' })
+    expect(exact.map(({ records }) => records[0].id)).toEqual(['3', '2', '1'])
+    buildSearchIndex(db)
+    expect(pages(db, { ...args, query: 'A‘dal’s Gift?', match: 'exact' })).toEqual(exact)
+    const prefix = pages(db, { ...args, match: 'prefix' })
+    expect(prefix.map(({ records }) => records[0].id)).toEqual(['3', '2', '5', '6', '1'])
+    const key = search(db, { ...args, query: "A'dal's Gift? Box's Key", match: 'exact' })
+    expect(key.records.map(({ id }) => id)).toEqual(['6'])
+  })
+
   it('applies filters to spelling suggestions and preserves the display name', () => {
     using db = new DatabaseSync(':memory:')
     const writer = createWriter(db)

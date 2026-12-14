@@ -85,15 +85,22 @@ function searchPage(
       tierValues.unshift(types[0])
     }
     const where = tierConditions.length ? `WHERE ${tierConditions.join(' AND ')}` : ''
-    const sql = candidate
-      ? `SELECT * FROM (
+    let sql: string
+    if (candidate) {
+      sql = `SELECT * FROM (
           SELECT ${columns}, r.name_key FROM record_name_search(?) AS c
           CROSS JOIN records r ON (r.type, r.id) = (c.record_type, c.record_id)
           ${where} ORDER BY c.rowid LIMIT ?
         ) ORDER BY ${searchOrder}`
-      : `SELECT ${columns} FROM records r ${where} ORDER BY ${searchOrder} LIMIT ?`
-    if (candidate) {
       tierValues.unshift(candidate)
+    } else if (query.includes("'")) {
+      sql = `WITH page AS MATERIALIZED (
+          SELECT ${searchOrder} FROM records r ${where} ORDER BY ${searchOrder} LIMIT ?
+        )
+        SELECT ${columns} FROM page p JOIN records r ON (r.type, r.id) = (p.type, p.id)
+        ORDER BY p.name_key, p.type, p.id`
+    } else {
+      sql = `SELECT ${columns} FROM records r ${where} ORDER BY ${searchOrder} LIMIT ?`
     }
     const rows = statement(db, sql).all(...tierValues, limit + 1 - page.length)
     page.push(...rows)

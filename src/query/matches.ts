@@ -1,4 +1,5 @@
 import { statement } from '../statements.ts'
+import { placeholders } from './names.ts'
 
 import type { RecordKey, SearchArgs } from './types.ts'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
@@ -9,6 +10,18 @@ export interface SearchPredicate {
   conditions: string[]
   values: SQLInputValue[]
   substring?: true
+}
+
+function apostropheMatch(query: string, pattern: string): { test: string; keys: string[] } {
+  const [first, ...parts] = query.split("'")
+  if (parts.length > 2) {
+    return { test: 'GLOB ?', keys: [pattern] }
+  }
+  let keys = [first]
+  for (const part of parts) {
+    keys = keys.flatMap((key) => ["'", '‘', '’'].map((mark) => key + mark + part))
+  }
+  return { test: `IN (${placeholders(keys.length)})`, keys }
 }
 
 export function searchTiers(
@@ -25,24 +38,26 @@ export function searchTiers(
   }
 
   const pattern = query.replaceAll(/[?*[]/g, '[$&]').replaceAll("'", "['‘’]")
-  const hasApostrophe = query.includes("'")
-  const exactName = hasApostrophe ? 'name_key GLOB ?' : 'name_key = ?'
-  const exactKey = hasApostrophe ? pattern : query
   const prefix = `${pattern}*`
   const aliasMatch = alias ? ' OR (type = ? AND id = ?)' : ''
   const aliasValues = alias ? [alias.type, alias.id] : []
-  if (match === 'exact') {
-    return [{ conditions: [`(${exactName}${aliasMatch})`], values: [exactKey, ...aliasValues] }]
-  }
   if (match === 'prefix') {
     return [{ conditions: [`(name_key GLOB ?${aliasMatch})`], values: [prefix, ...aliasValues] }]
   }
 
-  const idMatches = `SELECT type, id FROM records WHERE id_key ${hasApostrophe ? 'GLOB' : '='} ?`
-  const hasId = statement(db, idMatches).get(exactKey)
+  const hasApostrophe = query.includes("'")
+  const { test, keys } = hasApostrophe
+    ? apostropheMatch(query, pattern)
+    : { test: '= ?', keys: [query] }
+  const exactName = `name_key ${test}`
+  if (match === 'exact') {
+    return [{ conditions: [`(${exactName}${aliasMatch})`], values: [...keys, ...aliasValues] }]
+  }
+  const idMatches = `SELECT type, id FROM records WHERE id_key ${test}`
+  const hasId = statement(db, idMatches).get(...keys)
   const exactId = hasApostrophe ? `(type, id) IN (${idMatches})` : 'id_key = ?'
   const idMatch = hasId ? ` OR ${exactId}` : ''
-  const extraValues = hasId ? [exactKey, ...aliasValues] : aliasValues
+  const extraValues = hasId ? [...keys, ...aliasValues] : aliasValues
   const exclusions = [
     ...(hasId ? [`(type, id) NOT IN (${idMatches})`] : []),
     ...(alias ? ['NOT (type = ? AND id = ?)'] : [])
@@ -53,11 +68,11 @@ export function searchTiers(
   return [
     {
       conditions: [`(${exactName}${idMatch}${aliasMatch})`],
-      values: [exactKey, ...extraValues]
+      values: [...keys, ...extraValues]
     },
     {
       conditions: ['name_key GLOB ?', `NOT (${exactName})`, ...exclusions],
-      values: [prefix, exactKey, ...extraValues]
+      values: [prefix, ...keys, ...extraValues]
     },
     {
       conditions: [...substring.conditions, ...exclusions],
