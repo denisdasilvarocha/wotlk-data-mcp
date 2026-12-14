@@ -122,6 +122,38 @@ async function checkOverview(client, id) {
   )
 }
 
+function expandRow({ common, columns }, values) {
+  const row = { ...common }
+  for (const [i, key] of columns.entries()) {
+    if (values[i] !== null) {
+      row[key] = values[i]
+    }
+  }
+  if (!row.ownerType) {
+    return row
+  }
+  const { ownerId, ownerName, ownerType, pathSource, pathLocator, questRequired, ...rest } = row
+  const owner = {
+    type: ownerType,
+    id: ownerId,
+    ...(ownerName !== undefined && { name: ownerName })
+  }
+  if (pathSource) {
+    rest.path = [
+      { source: pathSource, locator: pathLocator, ...(questRequired && { questRequired }) }
+    ]
+  }
+  return { ...rest, owner }
+}
+
+async function checkCompact(client, request) {
+  const [brief, compact] = await batch(client, [request, { ...request, view: 'compact' }])
+  const { op } = request
+  const table = compact[op]
+  const rows = table.rows.map((row) => expandRow(table, row))
+  assert.deepEqual({ ...compact, [op]: rows }, brief)
+}
+
 export async function checkAgentViews(client) {
   const [fireball, lua] = await batch(client, [
     {
@@ -140,6 +172,17 @@ export async function checkAgentViews(client) {
   assert.match(lua.record.signature, /GetSpellInfo\(id\)/)
   await checkFacts(client)
   const stock = { type: 'npc', id: '340', direction: 'outgoing', relation: 'sells' }
+  await checkCompact(client, { op: 'links', ...stock, limit: 20 })
+  await checkCompact(client, {
+    op: 'links',
+    type: 'item',
+    id: '2589',
+    direction: 'incoming',
+    limit: 20
+  })
+  await checkCompact(client, { op: 'sources', id: '2589', limit: 20 })
+  await checkCompact(client, { op: 'sources', id: '40402', method: 'all' })
+  await checkCompact(client, { op: 'sources', id: '728', method: 'vendor' })
   await checkList(client, 'links', stock, 'links')
   await checkList(client, 'lessons', { id: '5513' }, 'spells')
   await checkShopping(client)

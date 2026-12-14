@@ -57,7 +57,9 @@ test('reports the batch index and supported views for each invalid request', () 
   expect(() => lookup({ op: 'record', ...item, view: 'list' }, 0)).toThrow(/\[0\] record: .*facts/)
   expect(() => lookup({ op: 'search', view: 'list' }, 1)).toThrow(/brief or detail/)
   expect(() => lookup({ op: 'lessons', id: '1', view: 'full' }, 2)).toThrow(/list or detail/)
-  expect(() => lookup({ op: 'sources', id: '1', view: 'list' }, 3)).toThrow(/brief or detail/)
+  expect(() => lookup({ op: 'sources', id: '1', view: 'list' }, 3)).toThrow(
+    /brief, compact or detail/
+  )
   expect(() => lookup({ op: 'materials', id: '1', view: 'list' }, 4)).toThrow(/shopping/)
   expect(() => lookup({ op: 'coverage', view: 'full' }, 5)).toThrow(/coverage=full/)
 })

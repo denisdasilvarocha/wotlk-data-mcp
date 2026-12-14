@@ -74,7 +74,16 @@ async function compare(before, after) {
   }
 
   if (before.modern) {
-    assert.deepEqual(after.tools, before.tools)
+    const [previous] = before.tools
+    const [current] = after.tools
+    if (previous.description !== current.description) {
+      assert.match(current.description, /compact for links\/sources/)
+      console.log('Tool description changed. Checking schemas and annotations.')
+    }
+    assert.deepEqual(
+      after.tools,
+      before.tools.map((tool) => ({ ...tool, description: current.description }))
+    )
     assert.equal(after.client.getInstructions(), before.client.getInstructions())
     await sequential(examples, (entry) => page(entry, true))
     await sequential(views, (entry) => page(entry))

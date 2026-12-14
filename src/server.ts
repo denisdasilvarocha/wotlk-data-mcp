@@ -74,7 +74,7 @@ function createServer(getDb: () => Promise<DatabaseSync>): McpServer {
     'lookup',
     {
       description:
-        'Batch in order. Search by types + query (prefer exact). Record/links need type + id. Sources (default loot) and materials need item id, lessons NPC id. Brief default, detail for evidence, record facts/full for gameplay/raw. Page 10 via nextCursor.',
+        'Batch in order. Prefer typed exact search. Record/links need type + id, sources (loot)/materials item id, lessons NPC id. Brief default. Use compact for links/sources tables, detail for evidence, record facts/full for gameplay/raw. Page 10 via nextCursor.',
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: lookupSchema
     },

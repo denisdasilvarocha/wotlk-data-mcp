@@ -2,32 +2,38 @@ import { craftingMaterials } from '../crafting.ts'
 import { relationships } from '../query.ts'
 import { trainerSpells } from '../services.ts'
 import { briefCoverage } from './brief-coverage.ts'
+import { compactRows } from './compact.ts'
 
 import type { RelationshipArgs, RelationshipResult } from '../query.ts'
 import type { DatabaseSync } from 'node:sqlite'
 
-type Links = Omit<RelationshipArgs, 'view'> & { view?: 'brief' | 'summary' | 'detail' | 'list' }
+type Links = Omit<RelationshipArgs, 'view'> & {
+  view?: 'brief' | 'compact' | 'summary' | 'detail' | 'list'
+}
 type Lessons = Parameters<typeof trainerSpells>[1] & { view?: 'detail' | 'list' }
 type Materials = Parameters<typeof craftingMaterials>[1] & { view?: 'detail' | 'shopping' }
 
 export function readLinks(db: DatabaseSync, { view, ...args }: Links): object {
-  if (view !== 'brief' && view !== 'list') {
+  if (view !== 'brief' && view !== 'compact' && view !== 'list') {
     return relationships(db, { ...args, view })
   }
   const { links, ...page } = relationships(db, args)
-  const brief = view === 'brief'
-  if (brief) {
-    const { coverage, ...context } = page
-    return {
-      ...context,
-      coverage: briefCoverage(coverage, args.coverage),
-      links: links.map((link) => listLink(link, true))
-    }
+  const rows = links.map((link) => listLink(link, view !== 'list'))
+  if (view === 'list') {
+    return { ...page, links: rows }
   }
-  return { ...page, links: links.map((link) => listLink(link, false)) }
+  const { coverage, ...context } = page
+  return {
+    ...context,
+    coverage: briefCoverage(coverage, args.coverage),
+    links: view === 'compact' ? compactRows(rows) : rows
+  }
 }
 
-function listLink(link: RelationshipResult['links'][number], brief: boolean): object {
+function listLink(
+  link: RelationshipResult['links'][number],
+  brief: boolean
+): Record<string, unknown> {
   const { record, detail, source, locator, direction, relation } = link
   const outgoing = direction === 'outgoing'
   const rank = record?.summary?.NameSubtext_lang
