@@ -80,3 +80,25 @@ describe('indexed search', () => {
     expect(result.suggestions?.records).toEqual([{ type: 'spell', id: '2', name: 'Frostbolt' }])
   })
 })
+
+it('preserves filtered spell pages when many earlier name matches belong to other types', () => {
+  using db = new DatabaseSync(':memory:')
+  const writer = createWriter(db)
+  for (const type of ['item', 'spell']) {
+    for (let i = 1; i <= 8; i++) {
+      writer.record({
+        type,
+        id: String(i),
+        name: `Frostbolt ${i}`,
+        source: 'test',
+        locator: `${type}:${i}`,
+        summary: { NameSubtext_lang: `Rank ${(i % 2) + 1}` }
+      })
+    }
+  }
+  const args = { query: 'bolt', filters: { spellRank: 1 }, limit: 2 }
+  const scan = pages(db, args)
+  expect(scan.flatMap((page) => page.records.map((row) => row.id))).toEqual(['2', '4', '6', '8'])
+  buildSearchIndex(db)
+  expect(pages(db, args)).toEqual(scan)
+})

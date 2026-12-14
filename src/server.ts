@@ -38,13 +38,25 @@ export function createLookup(db: DatabaseSync): Lookup {
       return hit
     }
     try {
-      const result = execute(db, request)
+      const result = readOperation(db, request)
       cache.set(key, result)
       return result
     } catch (error) {
       const message = error instanceof z.ZodError ? z.prettifyError(error) : String(error)
       throw new Error(`requests[${index}] ${request.op}: ${message}`, { cause: error })
     }
+  }
+}
+
+function readOperation(db: DatabaseSync, request: Request): object {
+  if (db.isTransaction) {
+    return execute(db, request)
+  }
+  db.exec('BEGIN')
+  try {
+    return execute(db, request)
+  } finally {
+    db.exec('END')
   }
 }
 
@@ -67,8 +79,10 @@ function createServer(getDb: () => Promise<DatabaseSync>): McpServer {
       inputSchema: lookupSchema
     },
     async ({ requests }): Promise<CallToolResult> => {
-      const db = await getDb()
-      lookup ??= createLookup(db)
+      if (!lookup) {
+        const db = await getDb()
+        lookup ??= createLookup(db)
+      }
       const data = { results: requests.map(lookup) }
       return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }] }
     }

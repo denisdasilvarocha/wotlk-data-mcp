@@ -1,7 +1,7 @@
 import { craftingMaterials } from '../crafting.ts'
-import { relationships } from '../query.ts'
 import { itemSources, trainerSpells } from '../services.ts'
 import { briefCoverage } from './brief-coverage.ts'
+import { readLinks } from './lists.ts'
 import { readSources } from './source-overview.ts'
 
 import type { RelationshipArgs } from '../query.ts'
@@ -9,29 +9,7 @@ import type { ItemSourcesResult } from '../services.ts'
 import type { DatabaseSync } from 'node:sqlite'
 
 export function briefLinks(db: DatabaseSync, args: Omit<RelationshipArgs, 'view'>): object {
-  const { coverage, links, ...page } = relationships(db, args)
-  return {
-    ...page,
-    coverage: briefCoverage(coverage, args.coverage),
-    links: links.map((link) => {
-      const { record, detail, source, locator, direction, relation } = link
-      const rank = record?.summary?.NameSubtext_lang
-      return {
-        direction,
-        relation,
-        type: direction === 'outgoing' ? link.toType : link.fromType,
-        id: direction === 'outgoing' ? link.toId : link.fromId,
-        name: record?.name,
-        available: record === null ? false : undefined,
-        uncertainty: record?.summary?.uncertainty,
-        availability: record?.summary?.availability,
-        rank: typeof rank === 'string' && rank.length ? rank : detail?.rank,
-        count: detail?.count ?? detail?.quantity,
-        source,
-        locator: locator ?? detail?.locator
-      }
-    })
-  }
+  return readLinks(db, { ...args, view: 'brief' })
 }
 
 export function briefLessons(db: DatabaseSync, args: Parameters<typeof trainerSpells>[1]): object {

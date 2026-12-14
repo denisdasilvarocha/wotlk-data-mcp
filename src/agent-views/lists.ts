@@ -1,35 +1,51 @@
 import { craftingMaterials } from '../crafting.ts'
 import { relationships } from '../query.ts'
 import { trainerSpells } from '../services.ts'
+import { briefCoverage } from './brief-coverage.ts'
 
-import type { RelationshipArgs } from '../query.ts'
+import type { RelationshipArgs, RelationshipResult } from '../query.ts'
 import type { DatabaseSync } from 'node:sqlite'
 
-type Links = Omit<RelationshipArgs, 'view'> & { view?: 'summary' | 'detail' | 'list' }
+type Links = Omit<RelationshipArgs, 'view'> & { view?: 'brief' | 'summary' | 'detail' | 'list' }
 type Lessons = Parameters<typeof trainerSpells>[1] & { view?: 'detail' | 'list' }
 type Materials = Parameters<typeof craftingMaterials>[1] & { view?: 'detail' | 'shopping' }
 
 export function readLinks(db: DatabaseSync, { view, ...args }: Links): object {
-  if (view !== 'list') {
+  if (view !== 'brief' && view !== 'list') {
     return relationships(db, { ...args, view })
   }
   const { links, ...page } = relationships(db, args)
+  const brief = view === 'brief'
+  if (brief) {
+    const { coverage, ...context } = page
+    return {
+      ...context,
+      coverage: briefCoverage(coverage, args.coverage),
+      links: links.map((link) => listLink(link, true))
+    }
+  }
+  return { ...page, links: links.map((link) => listLink(link, false)) }
+}
+
+function listLink(link: RelationshipResult['links'][number], brief: boolean): object {
+  const { record, detail, source, locator, direction, relation } = link
+  const outgoing = direction === 'outgoing'
+  const rank = record?.summary?.NameSubtext_lang
   return {
-    ...page,
-    links: links.map((link) => {
-      const { record, direction, relation, source, locator } = link
-      const outgoing = direction === 'outgoing'
-      return {
-        direction,
-        relation,
-        type: outgoing ? link.toType : link.fromType,
-        id: outgoing ? link.toId : link.fromId,
-        name: record?.name,
-        available: record !== null,
-        source,
-        locator: locator ?? link.detail?.locator
-      }
-    })
+    direction,
+    relation,
+    type: outgoing ? link.toType : link.fromType,
+    id: outgoing ? link.toId : link.fromId,
+    name: record?.name,
+    available: record === null ? false : brief ? undefined : true,
+    ...(brief && {
+      uncertainty: record?.summary?.uncertainty,
+      availability: record?.summary?.availability,
+      rank: typeof rank === 'string' && rank.length ? rank : detail?.rank,
+      count: detail?.count ?? detail?.quantity
+    }),
+    source,
+    locator: locator ?? detail?.locator
   }
 }
 
