@@ -18,7 +18,7 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a
         id: release
         with:
           config-file: release-please-config.json
@@ -43,7 +43,7 @@ jobs:
           digest=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' data/manifest.json)
           compressed=$(bash scripts/stream-catalog-parts.sh data | sha256sum)
           printf 'digest=%s\ncompressed_digest=sha256:%s\n' "$digest" "${compressed%% *}" >> "$GITHUB_OUTPUT"
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
+      - uses: voidzero-dev/setup-vp@3496cbd4e491436c9ab28d631857a07692cf5a74
         with:
           node-version: '24'
       - run: vp check

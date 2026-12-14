@@ -17,17 +17,17 @@ function collect(): {
   const sources: Source[] = []
   return {
     writer: {
-      record(record) {
+      record(record): void {
         const key = `${record.type}:${record.id}`
         if (records.has(key)) {
           throw new Error(`Duplicate Lua record ${key}`)
         }
         records.set(key, record)
       },
-      link(link) {
+      link(link): void {
         links.push(link)
       },
-      source(source) {
+      source(source): void {
         sources.push(source)
       }
     },

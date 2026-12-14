@@ -49,18 +49,18 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "^2.4.0",
+    "@modelcontextprotocol/server": "^2.5.0",
     "lru-cache": "^11.6.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "^2.4.0",
-    "@types/node": "^26.6.5",
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@types/node": "^26.6.12",
     "typescript": "^7.0.2",
     "vite-plus": "catalog:"
   },
   "engines": {
     "node": ">=24.12.0"
   },
-  "packageManager": "pnpm@12.23.0"
+  "packageManager": "pnpm@12.29.0"
 }

@@ -39,7 +39,7 @@ function lootTable(table: string): TableDefinition {
       }
     ),
     types: ['loot-entry', 'loot-table'],
-    write(evidence) {
+    write(evidence): void {
       const { id, row, link, group } = evidence
       const entry = String(row.Entry)
       const loot = lootId(table, entry)
