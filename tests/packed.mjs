@@ -93,20 +93,14 @@ async function checkSnapshot(client) {
   assert.deepEqual([listedItemCount, wearableSlotCount], [8, 3])
 }
 
+function pack() {
+  const args = [...npmArgs, 'pack', projectRoot, '--ignore-scripts', '--loglevel=error']
+  const filename = execFileSync(npm, args, { cwd, encoding: 'utf8' }).trim()
+  return join(cwd, filename)
+}
+
 try {
-  const archive = values.archive
-    ? resolve(values.archive)
-    : join(
-        cwd,
-        execFileSync(
-          npm,
-          [...npmArgs, 'pack', projectRoot, '--ignore-scripts', '--loglevel=error'],
-          {
-            cwd,
-            encoding: 'utf8'
-          }
-        ).trim()
-      )
+  const archive = values.archive ? resolve(values.archive) : pack()
   execFileSync(
     npm,
     [...npmArgs, 'install', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', archive],
@@ -115,6 +109,17 @@ try {
 
   const installed = join(cwd, 'node_modules', packageName)
   const metadata = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
+  assert.equal(Object.keys(metadata.dependencies ?? {}).length, 0)
+  for (const name of [
+    '@modelcontextprotocol/core',
+    '@modelcontextprotocol/server',
+    '@opentelemetry/api',
+    'lru-cache',
+    'zod'
+  ]) {
+    const file = name === 'lru-cache' ? 'LICENSE.md' : 'LICENSE'
+    assert(readFileSync(join(installed, 'dist/licenses', name, file)).length > 0)
+  }
   const manifest = JSON.parse(readFileSync(join(installed, 'data', 'manifest.json'), 'utf8'))
   assert(!existsSync(join(installed, 'dist', 'catalog.sqlite')))
   const catalog = prepareCatalog(manifest)

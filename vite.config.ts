@@ -1,13 +1,35 @@
+import { findPackageJSON } from 'node:module'
+import { dirname, join } from 'node:path'
 import { defineConfig } from 'vite-plus'
+
+const bundled = [
+  '@modelcontextprotocol/server',
+  '@modelcontextprotocol/core',
+  '@opentelemetry/api',
+  'lru-cache',
+  'zod'
+]
+
+function packageNotices(name: string): { from: string[]; to: string } {
+  const manifest = findPackageJSON(name, import.meta.resolve('@modelcontextprotocol/server'))
+  if (!manifest) {
+    throw new Error(`Cannot find package metadata for ${name}`)
+  }
+  const from = ['LICENSE*', 'NOTICE*'].map((file) => join(dirname(manifest), file))
+  return { from, to: `dist/licenses/${name}` }
+}
 
 export default defineConfig({
   staged: {
     '*': 'vp check --fix'
   },
   pack: {
-    clean: ['dist/*.mjs'],
+    clean: ['dist/*.mjs', 'dist/licenses'],
+    copy: bundled.map(packageNotices),
+    deps: { onlyBundle: bundled, onlyImport: [] },
     entry: ['src/index.ts'],
     format: 'esm',
+    minify: true,
     outExtensions: () => ({ js: '.mjs' }),
     dts: false,
     exports: false

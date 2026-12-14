@@ -34,6 +34,7 @@
   },
   "files": [
     "dist/*.mjs",
+    "dist/licenses",
     "data/manifest.json",
     "NOTICE"
   ],
@@ -48,16 +49,14 @@
     "dev": "vp pack --watch",
     "test": "vp test"
   },
-  "dependencies": {
-    "@modelcontextprotocol/server": "^2.5.0",
-    "lru-cache": "^11.6.0",
-    "zod": "^4.6.7"
-  },
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.5.0",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@types/node": "^26.6.12",
+    "lru-cache": "^11.6.0",
     "typescript": "^7.0.2",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "zod": "^4.6.7"
   },
   "engines": {
     "node": ">=24.12.0"

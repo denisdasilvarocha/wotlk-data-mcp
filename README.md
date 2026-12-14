@@ -192,11 +192,7 @@ To include the Lua import test locally, download `api-functions.json`, `events.j
 
 ### Run from a checkout
 
-To run from source, build as above, then restore the archive parts from the checkout. This writes or replaces `dist/catalog.sqlite` and needs about 3 GB of free space for the restored file.
-
-```sh
-node scripts/restore-catalog.mjs
-```
+The build bundles all runtime dependencies. Run `node scripts/restore-catalog.mjs` to restore the archive parts from the checkout. This writes or replaces `dist/catalog.sqlite` and needs about 3 GB of free space.
 
 In your MCP client, use `node` as the command and pass the absolute path to `dist/index.mjs`, then `--db` and the absolute path to `dist/catalog.sqlite`.
 
