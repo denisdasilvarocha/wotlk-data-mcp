@@ -1,4 +1,5 @@
-import { assertItemLookup, callTool } from '../scripts/verify-catalog.mjs'
+import { discover, read } from '../scripts/catalog-client.mjs'
+import { assertItemLookup } from '../scripts/verify-catalog.mjs'
 import { createWriter } from '../src/storage.ts'
 import { checkFixtureViews } from './agent-views.mjs'
 import { evaluateCatalog } from './evaluate-catalog.mjs'
@@ -61,31 +62,29 @@ async function checkSnapshot(client) {
   ]
   await Promise.all(
     examples.map(async ([type, id, name]) => {
-      const lookup = await callTool(client, 'get_record', { type, id })
-      const { record } = lookup.structuredContent
+      const { record } = await read(client, 'record', { type, id })
       assert.deepEqual([record?.type, record?.id, record?.name], [type, id, name])
-      assert.deepEqual(JSON.parse(lookup.content[0].text), lookup.structuredContent)
     })
   )
-  const stock = await callTool(client, 'search', {
+  const stock = await read(client, 'search', {
     types: ['item'],
     query: 'Copper Bar',
     match: 'exact'
   })
   assert.deepEqual(
-    stock.structuredContent.records.map(({ id }) => id),
+    stock.records.map(({ id }) => id),
     ['2840']
   )
-  const { structuredContent: loot } = await callTool(client, 'get_item_sources', { id: '40402' })
+  const loot = await read(client, 'sources', { id: '40402' })
   assert(loot.sources.some(({ owner, baseNpc }) => owner.id === '30061' && baseNpc?.id === '15990'))
-  const { structuredContent: quest } = await callTool(client, 'get_record', {
+  const quest = await read(client, 'record', {
     type: 'quest',
     id: '12801',
     view: 'full'
   })
   const [reward] = quest.record.gameplay.reputation.rewards
   assert.deepEqual([reward.factionId, reward.ordinaryAmount], ['1098', 3900])
-  const { structuredContent: set } = await callTool(client, 'get_record', {
+  const set = await read(client, 'record', {
     type: 'itemset',
     id: '762',
     view: 'full'
@@ -151,8 +150,7 @@ try {
     assert.equal(server?.version, metadata.version)
     assert(client.getInstructions()?.trim())
     if (values.fixture) {
-      const { tools } = await client.listTools()
-      assert(tools.some(({ name }) => name === 'get_record'))
+      await discover(client)
       await checkFixtureViews(client, fixtureRecord)
     } else {
       await checkSnapshot(client)
@@ -172,11 +170,11 @@ try {
     if (values.fixture) {
       await checkFixtureViews(legacy, fixtureRecord)
     } else {
-      const { structuredContent } = await callTool(legacy, 'get_record', {
+      const result = await read(legacy, 'record', {
         type: 'item',
         id: '49623'
       })
-      assertItemLookup(structuredContent)
+      assertItemLookup(result)
     }
   } finally {
     await legacy.close()
@@ -184,7 +182,7 @@ try {
 
   const network = offline ? ' with network access denied' : ''
   const checks = values.fixture
-    ? 'all seven tools on a fixture'
+    ? 'all seven lookup operations on a fixture'
     : 'tool discovery, gameplay, and Lua lookups'
   process.stdout.write(
     `Packed CLI passed modern and legacy stdio checks and ${checks}${network}.\n`

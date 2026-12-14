@@ -1,3 +1,4 @@
+import { checkInvalid, discover, read } from './catalog-client.mjs'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import assert from 'node:assert/strict'
@@ -23,15 +24,6 @@ function connectCatalog(cli) {
     env: process.env.WOTLK_DATA_DB ? { WOTLK_DATA_DB: resolve(process.env.WOTLK_DATA_DB) } : {}
   })
   return { client, connect: () => client.connect(transport) }
-}
-
-export async function callTool(client, name, args) {
-  const result = await client.callTool({ name, arguments: args })
-  if (result.isError) {
-    assert.fail(`${name} ${JSON.stringify(args)}: ${JSON.stringify(result.content)}`)
-  }
-  assert(result.structuredContent, `${name} must return structuredContent`)
-  return result
 }
 
 function inOrder(items, operation) {
@@ -120,33 +112,19 @@ async function verifyCatalog(cli) {
   const { client, connect } = connectCatalog(cli)
   try {
     await connect()
-    const { tools } = await client.listTools()
-    for (const name of [
-      'search',
-      'get_record',
-      'get_relationships',
-      'get_coverage',
-      'get_item_sources',
-      'get_crafting_materials',
-      'get_trainer_spells'
-    ]) {
-      assert(
-        tools.some((tool) => tool.name === name),
-        `Tool missing: ${name}`
-      )
-    }
-    async function lookup(name, args) {
-      return (await callTool(client, name, args)).structuredContent
+    await discover(client)
+    async function lookup(op, args) {
+      return read(client, op, args)
     }
     async function get(type, id) {
-      const { record } = await lookup('get_record', { type, id, view: 'full' })
+      const { record } = await lookup('record', { type, id, view: 'full' })
       assert.equal(record?.type, type, `${type}:${id}`)
       assert.equal(record?.id, id, `${type}:${id}`)
       assert(record?.locator, `${type}:${id} source locator`)
       return record
     }
     async function links(type, id, relation, options = {}) {
-      return lookup('get_relationships', { type, id, relation, ...options })
+      return lookup('links', { type, id, relation, ...options })
     }
     async function link(type, id, relation, targetType, targetId, options = {}) {
       const page = await links(type, id, relation, { limit: 100, ...options })
@@ -159,15 +137,15 @@ async function verifyCatalog(cli) {
 
     const checks = {
       async inventory() {
-        const compact = await lookup('get_coverage', {})
+        const compact = await lookup('coverage', {})
         assert(!compact.sources, 'Source inventory is opt-in')
         assert(compact.domainCounts.loaded > 0)
         assert.deepEqual(compact.domains, [])
-        const { domains } = await lookup('get_coverage', { coverage: 'full' })
+        const { domains } = await lookup('coverage', { coverage: 'full' })
         const sources = []
         const cursors = new Set()
         async function inventoryPage(cursor) {
-          const page = await lookup('get_coverage', { includeSources: true, limit: 40, cursor })
+          const page = await lookup('coverage', { includeSources: true, limit: 40, cursor })
           assert(page.sources.length > 0 && page.sources.length <= 40)
           sources.push(...page.sources)
           if (page.nextCursor !== undefined) {
@@ -217,7 +195,7 @@ async function verifyCatalog(cli) {
         )
       },
       async loadedTypes() {
-        const { domains } = await lookup('get_coverage', { coverage: 'full' })
+        const { domains } = await lookup('coverage', { coverage: 'full' })
         const queryable = domains.filter(({ status }) => status !== 'missing')
         const db = new DatabaseSync(process.env.WOTLK_DATA_DB, { readOnly: true })
         try {
@@ -248,7 +226,7 @@ async function verifyCatalog(cli) {
         }
       },
       async pagination() {
-        assertItemLookup(await lookup('get_record', itemLookup))
+        assertItemLookup(await lookup('record', itemLookup))
         const first = await lookup('search', filteredSearch)
         assertFilteredSearch(first)
         assert.deepEqual(await lookup('search', filteredSearch), first)
@@ -263,8 +241,7 @@ async function verifyCatalog(cli) {
         ]
         await Promise.all(
           invalid.map(async (args) => {
-            const response = await client.callTool({ name: 'search', arguments: args })
-            assert(response.isError, `Accepted invalid search ${JSON.stringify(args)}`)
+            await checkInvalid(client, 'search', args)
           })
         )
       },
@@ -335,7 +312,7 @@ async function verifyCatalog(cli) {
           2
         )
         const id = 'WoWOffsets::ObjectManager::ClntObjMgr::GetObjectPtr'
-        const { coverage, record } = await lookup('get_record', {
+        const { coverage, record } = await lookup('record', {
           type: 'offset',
           id,
           coverage: 'full'
