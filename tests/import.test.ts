@@ -1,6 +1,6 @@
 import { importSnapshot } from '../src/import.ts'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { temporaryDirectory } from './fixtures/directory.ts'
+import { existsSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
@@ -16,86 +16,55 @@ vi.mock('../src/world.ts', () => ({
 }))
 
 test('replacement is repeatable and a failed rebuild preserves the reader snapshot', async () => {
-  const temp = mkdtempSync(join(tmpdir(), 'wotlk-snapshot-test-'))
-  const output = join(temp, 'catalog.sqlite')
-  try {
-    await importSnapshot(output, { offsets })
-    const old = new DatabaseSync(output, { readOnly: true })
-    try {
-      const count = 'SELECT count(*) AS total FROM records'
-      const before = old.prepare(count).get()
-      await importSnapshot(output, {})
-      const next = new DatabaseSync(output, { readOnly: true })
-      try {
-        expect(next.prepare(count).get()?.total).toEqual(1)
-        expect(old.prepare(count).get()).toEqual(before)
-      } finally {
-        next.close()
-      }
-      await importSnapshot(output, { offsets })
-      const good = readFileSync(output)
-      await expect(importSnapshot(output, { lua: temp })).rejects.toThrow('Copy the pinned file')
-      expect(readFileSync(output)).toEqual(good)
-      const restored = new DatabaseSync(output, { readOnly: true })
-      try {
-        expect(restored.prepare(count).get()).toEqual(before)
-      } finally {
-        restored.close()
-      }
-    } finally {
-      old.close()
-    }
-  } finally {
-    rmSync(temp, { recursive: true, force: true })
-  }
+  using temp = temporaryDirectory()
+  const output = join(temp.path, 'catalog.sqlite')
+  const count = 'SELECT count(*) AS total FROM records'
+  await importSnapshot(output, { offsets })
+  using old = new DatabaseSync(output, { readOnly: true })
+  const before = old.prepare(count).get()
+  await importSnapshot(output, {})
+  using next = new DatabaseSync(output, { readOnly: true })
+  expect(next.prepare(count).get()?.total).toEqual(1)
+  expect(old.prepare(count).get()).toEqual(before)
+
+  await importSnapshot(output, { offsets })
+  const good = readFileSync(output)
+  await expect(importSnapshot(output, { lua: temp.path })).rejects.toThrow('Copy the pinned file')
+  expect(readFileSync(output).equals(good)).toBe(true)
+  using restored = new DatabaseSync(output, { readOnly: true })
+  expect(restored.prepare(count).get()).toEqual(before)
 })
 
 test('an empty input path cannot create a snapshot with missing provenance', async () => {
-  const temp = mkdtempSync(join(tmpdir(), 'wotlk-input-test-'))
-  const output = join(temp, 'catalog.sqlite')
-  try {
-    await expect(importSnapshot(output, { offsets: '' })).rejects.toThrow('must not be empty')
-    expect(existsSync(output)).toBe(false)
-  } finally {
-    rmSync(temp, { recursive: true, force: true })
-  }
+  using temp = temporaryDirectory()
+  const output = join(temp.path, 'catalog.sqlite')
+  await expect(importSnapshot(output, { offsets: '' })).rejects.toThrow('must not be empty')
+  expect(existsSync(output)).toBe(false)
 })
 
 test('an unrelated output survives a mistaken import', async () => {
-  const temp = mkdtempSync(join(tmpdir(), 'wotlk-output-test-'))
-  const output = join(temp, 'notes.txt')
-  try {
-    writeFileSync(output, 'keep me')
-    await expect(importSnapshot(output, { offsets })).rejects.toThrow('Choose another --output')
-    expect(readFileSync(output, 'utf8')).toBe('keep me')
-  } finally {
-    rmSync(temp, { recursive: true, force: true })
-  }
+  using temp = temporaryDirectory()
+  const output = join(temp.path, 'notes.txt')
+  writeFileSync(output, 'keep me')
+  await expect(importSnapshot(output, { offsets })).rejects.toThrow('Choose another --output')
+  expect(readFileSync(output, 'utf8')).toBe('keep me')
 })
 
 test('first publication does not overwrite a file that appeared during the build', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'wotlk-publish-test-'))
-  const output = join(directory, 'catalog.sqlite')
-  try {
-    await expect(importSnapshot(output, { world: directory })).rejects.toMatchObject({
-      code: 'EEXIST'
-    })
-    expect(readFileSync(output, 'utf8')).toBe('created during import')
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
+  using temp = temporaryDirectory()
+  const output = join(temp.path, 'catalog.sqlite')
+  await expect(importSnapshot(output, { world: temp.path })).rejects.toMatchObject({
+    code: 'EEXIST'
+  })
+  expect(readFileSync(output, 'utf8')).toBe('created during import')
 })
 
 test('a local import cannot write inside the distributable package', async () => {
   const prefix = fileURLToPath(new URL('../.wotlk-test-', import.meta.url))
-  const directory = mkdtempSync(prefix)
-  try {
-    const parent = join(directory, 'not-created', 'nested')
-    await expect(importSnapshot(join(parent, 'catalog.sqlite'), { offsets })).rejects.toThrow(
-      'outside the package directory'
-    )
-    expect(existsSync(join(directory, 'not-created'))).toBe(false)
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
+  using temp = mkdtempDisposableSync(prefix)
+  const parent = join(temp.path, 'not-created', 'nested')
+  await expect(importSnapshot(join(parent, 'catalog.sqlite'), { offsets })).rejects.toThrow(
+    'outside the package directory'
+  )
+  expect(existsSync(join(temp.path, 'not-created'))).toBe(false)
 })

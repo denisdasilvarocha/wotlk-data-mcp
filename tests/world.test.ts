@@ -1,11 +1,22 @@
 import { importWorld, parseWorldDump } from '../src/world.ts'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { temporaryDirectory } from './fixtures/directory.ts'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vite-plus/test'
 
 import type { CatalogWriter } from '../src/catalog-types.ts'
 import type { WorldRow } from '../src/world-records.ts'
+
+async function importDump(sql: string, source = vi.fn<CatalogWriter['source']>()): Promise<void> {
+  using directory = temporaryDirectory()
+  const path = join(directory.path, 'TDB_full_world_335.26091_2026_09_09.sql')
+  await writeFile(path, sql)
+  await importWorld(path, {
+    record: vi.fn<CatalogWriter['record']>(),
+    link: vi.fn<CatalogWriter['link']>(),
+    source
+  })
+}
 
 describe('TrinityCore world dump', () => {
   it('preserves positional fields and accounts for skipped and empty tables', async () => {
@@ -70,43 +81,23 @@ describe('TrinityCore world dump', () => {
   })
 
   it('requires the checksum of the pinned extracted dump', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'wotlk-world-test-'))
-    const path = join(dir, 'TDB_full_world_335.26091_2026_09_09.sql')
-    const writer = {
-      record: vi.fn<CatalogWriter['record']>(),
-      link: vi.fn<CatalogWriter['link']>(),
-      source: vi.fn<CatalogWriter['source']>()
-    }
-    try {
-      await writeFile(path, '-- MySQL dump\n-- Dump completed on 2026-09-09\n')
-      await expect(importWorld(path, writer)).rejects.toThrow(/SHA-256.*Extract.*TDB335\.26091/)
-      expect(writer.source).not.toHaveBeenCalled()
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
+    const source = vi.fn<CatalogWriter['source']>()
+    await expect(
+      importDump('-- MySQL dump\n-- Dump completed on 2026-09-09\n', source)
+    ).rejects.toThrow(/SHA-256.*Extract.*TDB335\.26091/)
+    expect(source).not.toHaveBeenCalled()
   })
 
   it.each([
-    { suffix: '\n', extraBytes: 0, error: /SHA-256 does not match/ },
-    { suffix: '\n', extraBytes: 1, error: /oversized SQL line/ },
-    { suffix: '', extraBytes: 1, error: /oversized SQL line/ }
+    { ending: 'LF', extraBytes: 0, error: /SHA-256 does not match/ },
+    { ending: 'LF', extraBytes: 1, error: /oversized SQL line/ },
+    { ending: 'EOF', extraBytes: 1, error: /oversized SQL line/ }
   ])(
-    'checks the SQL byte limit with $extraBytes extra bytes and LF "$suffix"',
-    async ({ suffix, extraBytes, error }) => {
-      const dir = await mkdtemp(join(tmpdir(), 'wotlk-world-test-'))
-      const path = join(dir, 'TDB_full_world_335.26091_2026_09_09.sql')
-      const writer = {
-        record: vi.fn<CatalogWriter['record']>(),
-        link: vi.fn<CatalogWriter['link']>(),
-        source: vi.fn<CatalogWriter['source']>()
-      }
-      try {
-        // The first LF leaves the end of the long line in a later stream chunk.
-        await writeFile(path, `\n--${'x'.repeat(2 * 1024 * 1024 - 4 + extraBytes)}é${suffix}`)
-        await expect(importWorld(path, writer)).rejects.toThrow(error)
-      } finally {
-        await rm(dir, { recursive: true, force: true })
-      }
+    'checks the SQL byte limit with $extraBytes extra bytes before $ending',
+    async ({ ending, extraBytes, error }) => {
+      const padding = 'x'.repeat(2 * 1024 * 1024 - 4 + extraBytes)
+      const suffix = ending === 'LF' ? '\n' : ''
+      await expect(importDump(`\n--${padding}é${suffix}`)).rejects.toThrow(error)
     }
   )
 })

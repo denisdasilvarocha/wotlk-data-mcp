@@ -1,6 +1,6 @@
 import { importLua } from '../src/lua.ts'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { temporaryDirectory } from './fixtures/directory.ts'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 
@@ -38,18 +38,14 @@ function collect(): {
 }
 
 test('rejects missing or unpinned Lua files without writing catalog entries', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'wotlk-lua-test-'))
+  using directory = temporaryDirectory()
   const { writer, records, links, sources } = collect()
-  try {
-    expect(() => importLua(directory, writer)).toThrow(/Cannot read .*api-functions\.json/)
-    writeFileSync(join(directory, 'api-functions.json'), '[]')
-    expect(() => importLua(directory, writer)).toThrow(/Invalid SHA-256 .*api-functions\.json/)
-    expect(records.size).toBe(0)
-    expect(links).toHaveLength(0)
-    expect(sources).toHaveLength(0)
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
+  expect(() => importLua(directory.path, writer)).toThrow(/Cannot read .*api-functions\.json/)
+  writeFileSync(join(directory.path, 'api-functions.json'), '[]')
+  expect(() => importLua(directory.path, writer)).toThrow(/Invalid SHA-256 .*api-functions\.json/)
+  expect(records.size).toBe(0)
+  expect(links).toHaveLength(0)
+  expect(sources).toHaveLength(0)
 })
 
 const fixtureDirectory = process.env.WOTLK_LUA_TEST_DIR

@@ -1,23 +1,27 @@
-import { entity, linkLoot, lootId, present } from './shared.ts'
+import { entity, lootId, present } from './shared.ts'
 
 import type { TableDefinition } from './shared.ts'
 
-export const lootTemplateNames = [
-  'creature_loot_template',
-  'disenchant_loot_template',
-  'fishing_loot_template',
-  'gameobject_loot_template',
-  'item_loot_template',
-  'mail_loot_template',
-  'milling_loot_template',
-  'pickpocketing_loot_template',
-  'prospecting_loot_template',
-  'reference_loot_template',
-  'skinning_loot_template',
-  'spell_loot_template'
+type LootOwner = [type: string, relation: string]
+
+const templates: [table: string, owner?: LootOwner][] = [
+  ['creature_loot_template'],
+  ['disenchant_loot_template'],
+  ['fishing_loot_template', ['area', 'fishing-loot']],
+  ['gameobject_loot_template'],
+  ['item_loot_template', ['item', 'loot']],
+  ['mail_loot_template', ['mail-template', 'loot']],
+  ['milling_loot_template', ['item', 'milling-loot']],
+  ['pickpocketing_loot_template'],
+  ['prospecting_loot_template', ['item', 'prospecting-loot']],
+  ['reference_loot_template'],
+  ['skinning_loot_template'],
+  ['spell_loot_template', ['spell', 'loot']]
 ]
 
-function lootTable(table: string): TableDefinition {
+export const lootTemplateNames = templates.map(([table]) => table)
+
+function lootTable(table: string, owner?: LootOwner): TableDefinition {
   return {
     ...entity(
       'loot-entry',
@@ -25,9 +29,10 @@ function lootTable(table: string): TableDefinition {
       ['Entry', 'Item'],
       {
         summary(row) {
+          const reference = present(row.Reference) ? row.Reference : undefined
           return {
-            item: present(row.Reference) ? undefined : row.Item,
-            reference: present(row.Reference) ? row.Reference : undefined,
+            item: reference === undefined ? row.Item : undefined,
+            reference,
             chance: row.Chance,
             questRequired: row.QuestRequired,
             lootMode: row.LootMode,
@@ -39,52 +44,30 @@ function lootTable(table: string): TableDefinition {
       }
     ),
     types: ['loot-entry', 'loot-table'],
-    write(evidence): void {
-      const { id, row, link, group } = evidence
+    write({ id, row, link, group }): void {
       const entry = String(row.Entry)
       const loot = lootId(table, entry)
       const first = group('loot-table', loot, `${table} ${entry}`, `Entry=${entry}`)
       link('loot-table', loot, 'loot-entry', 'loot-entry', id)
       if (present(row.Reference)) {
-        linkLoot(
-          evidence,
+        link(
           'loot-entry',
           id,
           'references-loot',
-          'reference_loot_template',
-          row.Reference
+          'loot-table',
+          lootId('reference_loot_template', row.Reference)
         )
       } else {
         link('loot-entry', id, 'loot-item', 'item', row.Item)
       }
-      if (!first) {
-        return
-      }
-      if (table === 'fishing_loot_template') {
-        link('area', entry, 'fishing-loot', 'loot-table', loot)
-      }
-      if (table === 'prospecting_loot_template' || table === 'milling_loot_template') {
-        link(
-          'item',
-          entry,
-          table.startsWith('milling') ? 'milling-loot' : 'prospecting-loot',
-          'loot-table',
-          loot
-        )
-      }
-      if (table === 'mail_loot_template') {
-        link('mail-template', entry, 'loot', 'loot-table', loot)
-      }
-      if (table === 'item_loot_template') {
-        link('item', entry, 'loot', 'loot-table', loot)
-      }
-      if (table === 'spell_loot_template') {
-        link('spell', entry, 'loot', 'loot-table', loot)
+      if (first && owner) {
+        const [type, relation] = owner
+        link(type, entry, relation, 'loot-table', loot)
       }
     }
   }
 }
 
 export const lootTables = Object.fromEntries(
-  lootTemplateNames.map((table) => [table, lootTable(table)])
+  templates.map(([table, owner]) => [table, lootTable(table, owner)])
 )
