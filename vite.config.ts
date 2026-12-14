@@ -5,6 +5,7 @@ export default defineConfig({
     '*': 'vp check --fix'
   },
   pack: {
+    clean: ['dist/*.mjs'],
     entry: ['src/index.ts'],
     format: 'esm',
     outExtensions: () => ({ js: '.mjs' }),
