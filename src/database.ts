@@ -1,22 +1,16 @@
-import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream, lstatSync, mkdirSync } from 'node:fs'
+import { hasDigest, writeSnapshot } from './shared/snapshot.ts'
+import { lstatSync, mkdirSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { pipeline } from 'node:stream/promises'
 import { setInterval } from 'node:timers/promises'
-import { createZstdDecompress } from 'node:zlib'
-import { z } from 'zod'
 
-type Snapshot = { bytes: number; sha256: string }
+import type { Snapshot } from './shared/snapshot.ts'
 
 const repository = 'denisdasilvarocha/wotlk-data-mcp'
 const assetName = 'database'
 const verificationName = '.verified'
 const sqliteBusy = 5
-const releaseSchema = z.object({
-  assets: z.array(z.object({ id: z.int().positive(), name: z.string() }))
-})
 
 async function fetchDatabase(tag: string): Promise<Response> {
   const token = process.env.WOTLK_DATA_GITHUB_TOKEN
@@ -33,6 +27,10 @@ async function fetchDatabase(tag: string): Promise<Response> {
     await release.body?.cancel()
     throw new Error(`Cannot look up database release ${tag} (HTTP ${release.status}).`)
   }
+  const { z } = await import('zod')
+  const releaseSchema = z.object({
+    assets: z.array(z.object({ id: z.int().positive(), name: z.string() }))
+  })
   const { assets } = releaseSchema.parse(await release.json())
   const asset = assets.find(({ name }) => name === assetName)
   if (!asset) {
@@ -61,19 +59,6 @@ async function hasFingerprint(path: string, expected: string): Promise<boolean> 
     }
     throw error
   }
-}
-
-async function hasDigest(path: string, expected: string): Promise<boolean> {
-  const hash = createHash('sha256')
-  await pipeline(
-    createReadStream(path),
-    async function hashChunks(chunks: AsyncIterable<Buffer>): Promise<void> {
-      for await (const chunk of chunks) {
-        hash.update(chunk)
-      }
-    }
-  )
-  return hash.digest('hex') === expected
 }
 
 function tryAcquire(lock: DatabaseSync): boolean {
@@ -114,26 +99,7 @@ async function downloadDatabase(output: string, snapshot: Snapshot): Promise<voi
     )
   }
 
-  const hash = createHash('sha256')
-  let bytes = 0
-  await pipeline(
-    response.body,
-    createZstdDecompress({ chunkSize: 256 * 1024 }),
-    async function* verify(chunks: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
-      for await (const chunk of chunks) {
-        bytes += chunk.length
-        if (bytes > snapshot.bytes) {
-          throw new Error('Downloaded database exceeds the expected size.')
-        }
-        hash.update(chunk)
-        yield chunk
-      }
-    },
-    createWriteStream(output, { flags: 'wx', mode: 0o600 })
-  )
-  if (bytes !== snapshot.bytes || hash.digest('hex') !== snapshot.sha256) {
-    throw new Error('Downloaded database does not match the packaged manifest.')
-  }
+  await writeSnapshot(response.body, output, snapshot, 'release')
 }
 
 export async function getDatabase(
@@ -155,40 +121,36 @@ export async function getDatabase(
   }
 
   mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const lock = new DatabaseSync(join(directory, '.download-lock.sqlite'))
-  try {
-    await acquire(lock)
-    if (lstatSync(staging, { throwIfNoEntry: false })) {
-      await rm(staging, { recursive: true, force: true })
-    }
-    let current = fingerprint(database, snapshot)
-    if (!verify && current && (await hasFingerprint(verification, current))) {
-      return database
-    }
+  using lock = new DatabaseSync(join(directory, '.download-lock.sqlite'))
+  await acquire(lock)
+  if (lstatSync(staging, { throwIfNoEntry: false })) {
+    await rm(staging, { recursive: true, force: true })
+  }
+  let current = fingerprint(database, snapshot)
+  if (!verify && current && (await hasFingerprint(verification, current))) {
+    return database
+  }
 
-    await mkdir(staging, { mode: 0o700 })
-    try {
-      if (
-        !current ||
-        !(await hasDigest(database, snapshot.sha256)) ||
-        current !== fingerprint(database, snapshot)
-      ) {
-        const output = join(staging, assetName)
-        await downloadDatabase(output, snapshot)
-        await rename(output, database)
-        current = fingerprint(database, snapshot)
-        if (!current) {
-          throw new Error('Published database changed before verification could be recorded.')
-        }
+  await mkdir(staging, { mode: 0o700 })
+  try {
+    if (
+      !current ||
+      !(await hasDigest(database, snapshot.sha256)) ||
+      current !== fingerprint(database, snapshot)
+    ) {
+      const output = join(staging, assetName)
+      await downloadDatabase(output, snapshot)
+      await rename(output, database)
+      current = fingerprint(database, snapshot)
+      if (!current) {
+        throw new Error('Published database changed before verification could be recorded.')
       }
-      const stamp = join(staging, verificationName)
-      await writeFile(stamp, current, { flag: 'wx', mode: 0o600 })
-      await rename(stamp, verification)
-      return database
-    } finally {
-      await rm(staging, { recursive: true, force: true })
     }
+    const stamp = join(staging, verificationName)
+    await writeFile(stamp, current, { flag: 'wx', mode: 0o600 })
+    await rename(stamp, verification)
+    return database
   } finally {
-    lock.close()
+    await rm(staging, { recursive: true, force: true })
   }
 }
