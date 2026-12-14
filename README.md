@@ -186,6 +186,8 @@ vp test
 vp run build
 ```
 
+Run `vp hooks enable` once per clone to enable the pre-commit check on staged files. Verify it with `vp hooks status`.
+
 To include the Lua import test locally, download `api-functions.json`, `events.json` and `widgets.json` from the [pinned MilkyWay data directory](https://github.com/suprsokr/milkyway-codex-mcp/tree/7d240972523b4a326409d26b86d30c9bd6cd0a7b/src/data) into one directory. Run `WOTLK_LUA_TEST_DIR=/path/to/data vp test`. CI downloads the files automatically. The importer verifies their checksums.
 
 ### Run from a checkout
