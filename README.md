@@ -1,110 +1,149 @@
-<div align="center">
+# wotlk-data-mcp
 
-# Wrath of the Lich King Data MCP
+[![npm version](https://img.shields.io/npm/v/wotlk-data-mcp?logo=npm)](https://www.npmjs.com/package/wotlk-data-mcp) [![npm downloads](https://img.shields.io/npm/dm/wotlk-data-mcp?logo=npm)](https://www.npmjs.com/package/wotlk-data-mcp) [![CI](https://img.shields.io/github/actions/workflow/status/denisdasilvarocha/wotlk-data-mcp/ci.yml?branch=main&logo=github&label=CI)](https://github.com/denisdasilvarocha/wotlk-data-mcp/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/npm/l/wotlk-data-mcp)](package.json) [![Node.js](https://img.shields.io/node/v/wotlk-data-mcp?logo=node.js&logoColor=white)](https://nodejs.org) [![MCP](https://img.shields.io/badge/MCP-stdio-blueviolet)](https://modelcontextprotocol.io) [![WoW 3.3.5a](<https://img.shields.io/badge/WoW-3.3.5a%20(12340)-1f6feb>)](#whats-in-the-catalog)
 
-Look up original Wrath of the Lich King game data from your AI assistant.
+A read-only [Model Context Protocol](https://modelcontextprotocol.io) server that gives your AI agent a complete, citable reference for **World of Warcraft: Wrath of the Lich King 3.3.5a (build 12340)**.
 
-[![CI](https://img.shields.io/github/actions/workflow/status/denisdasilvarocha/wotlk-data-mcp/ci.yml?branch=main&label=CI)](https://github.com/denisdasilvarocha/wotlk-data-mcp/actions/workflows/ci.yml) [![npm version](https://img.shields.io/npm/v/wotlk-data-mcp)](https://www.npmjs.com/package/wotlk-data-mcp) [![Node.js 24.12.0 or later](https://img.shields.io/badge/Node.js-%E2%89%A524.12.0-339933)](package.json) [![WoW client build 12340](https://img.shields.io/badge/WoW_build-12340-336699)](data/manifest.json) [![Vite+ toolchain](https://img.shields.io/badge/Toolchain-Vite%2B-646CFF)](#development)
+Ask your agent where an item drops, which vendor sells it, what a quest rewards, what a spell rank does, what a crafting tree costs, which trainer teaches a lesson, or what a Lua API returns. Every answer includes the source table and a row locator, so you can trace it back to the original data.
 
-</div>
+Built for private server players, server developers (TrinityCore and AzerothCore) and addon authors.
 
-Look up items, quests, spells, world locations, client offsets and Lua APIs in a read-only English-language snapshot for **3.3.5a (build 12340)**.
+## What you can look up
 
-## What data is included?
+Results use the original game IDs (item entry, spell ID, NPC entry, quest ID, map ID), so you can paste them into GM commands, SQL and addon code.
 
-The [snapshot in this checkout](data/manifest.json) contains **1,996,325 records across 345 record types** and **3,201,826 relationships**. It combines TrinityCore's TDB335.26091 world data, English (`enGB`) client DBC tables, MilkyWay Lua API documentation, and Windows x86 client references.
+- **Items:** 38,607 items, 509 item sets, random properties and suffixes, gems, enchants, glyphs, currencies and extended costs
+- **Spells:** 49,839 client spells, 4,511 server spells, ranks, effects, durations, ranges, procs, coefficients and stacking rules
+- **Classes and talents:** classes, races, 892 talents, skills, recipes, trainers and 6,416 trainer lessons, and titles
+- **NPCs:** 29,923 NPCs, 151,815 spawns, equipment, dialogue, resistances, creature families and waypoint paths
+- **Objects:** 21,573 game objects, 94,992 spawns, locks, spell focus objects and transports
+- **Loot and vendors:** 13,200 loot tables, 365,033 loot entries, 37,488 vendor stock entries and crafting procs
+- **Quests:** 9,464 quests with prerequisites, objectives, rewards, dialogue, map POIs and quest pools
+- **Achievements:** 1,817 achievements with categories, 7,655 criteria and rewards
+- **World:** maps, difficulties, zones and areas, instances, dungeon encounters, battlegrounds, area triggers, graveyards, flight paths and weather
+- **Factions and events:** factions, faction templates, reputation from kills, world events and holidays
+- **Mounts, companions and vehicles:** 396 mounts, 245 companions, hunter pets, vehicles and their seats
+- **Characters:** starting gear, spells and action bars, base stats by level, and experience per level
+- **Text:** broadcast text, gossip, readable pages, mail templates and conditions
+- **Lua API:** 2,137 functions, 558 events, 38 widget types and 3,358 widget methods
+- **Client offsets:** 788 Windows x86 memory offsets
 
-- **Items and equipment:** Item stats and requirements, item sets, gems, enchants, random suffixes, currencies, and vendor costs in money, currencies, or trade-in items.
-- **Loot and acquisition:** Creature and chest drops, boss and difficulty variants, fishing, pickpocketing, skinning, prospecting, and milling. Also links items to vendors, quest rewards, and crafting recipes.
-- **Quests and reputation:** Quest text, objectives, starters and finishers, chains, map points, XP, item and reputation rewards, factions, and reputation from kills.
-- **Spells and character progression:** Player and NPC spells, ranks, effects, ranges, durations, proc rules and coefficients; talents, glyphs, classes, races, starting abilities and gear, and level stats.
-- **Professions and trainers:** Trainer assignments and lessons, skill lines, recipe reagents, crafted yields, and shopping lists for a requested quantity.
-- **NPCs and world objects:** Creature and object templates, spawn locations, waypoints, equipment, dialogue, gossip menus, and interaction conditions.
-- **Maps, travel, and events:** Zones and points of interest, flight paths, transports, vehicles, graveyards, mounts, pets, companions, holidays, and event-specific vendor stock.
-- **Dungeons, raids, and PvP:** Instance maps and access requirements, encounters, difficulty variants, Dungeon Finder entries and rewards, battleground rules, and arena seasons.
-- **Achievements and rewards:** Achievement categories, criteria and conditions, titles, and item or mail rewards where recorded.
-- **Client assets and presentation:** Model and display IDs, animations, spell visuals, sounds, music, lighting, and terrain metadata.
-- **Addon API:** Lua functions, events, widgets, and methods.
-- **Client memory offsets:** 788 documented [Windows x86 build 12340](https://github.com/denisdasilvarocha/wotlk-data-mcp/blob/main/docs/offsets/windows-x86.md) entries, covering object management, spell functions, Lua and FrameScript, client database lookups, UI widgets, movement, networking, and other client subsystems. Search and record lookups flag documented uncertainty and omit addresses for symbols marked absent.
+## Features
 
-## Installation
+- **One batched `lookup` tool.** Up to 20 operations per call, run in order and returned together.
+- **About 2 million records and 3.2 million relationships.** Covers 345 record types merged from the server world database, 246 client DBC tables, Lua API documentation and client offsets.
+- **Answers you can verify.** Each record carries its `source` and `locator` (for example `npc_vendor[entry=16631,item=2589,ExtendedCost=0]`). `unknown` means there is no evidence, not that something does not exist.
+- **Gameplay helpers.** Item sources (loot, vendor, craft, quest), full crafting material trees with shopping lists, trainer lessons and relationship graphs.
+- **Token-efficient views.** Brief by default, with `compact` tables, `detail` evidence and `facts` or `full` records when you need them.
+- **Fast and local.** The catalog is a read-only SQLite file served over stdio, with lookups that typically take about a millisecond.
+- **Zero setup.** On the first query, the server downloads and verifies the catalog (about 2.7 GB uncompressed) from GitHub Releases.
 
-Use **Node.js 24.12.0 or later**. Your MCP client must be able to find `node` and `npx` on its `PATH`.
+## Requirements
 
-The client setups below run the published [npm package](https://www.npmjs.com/package/wotlk-data-mcp). **The v0.2.0 release** has seven separate tools and its [own snapshot](https://github.com/denisdasilvarocha/wotlk-data-mcp/blob/v0.2.0/data/manifest.json). For batched `lookup` and `repair`, [run this checkout](#run-from-a-checkout).
+- Node.js **24.12.0** or later (the server uses the built-in `node:sqlite`)
+- About 3 GB of free disk space for the catalog
 
-No global installation is needed. The npm package does not bundle the SQLite catalog: the first lookup downloads the matching compressed snapshot from [GitHub Releases](https://github.com/denisdasilvarocha/wotlk-data-mcp/releases), verifies it, and caches about **3 GB** locally. Later catalog queries run offline. To skip the database download, [use an existing snapshot](#use-a-local-snapshot).
+## Install
 
-Choose one setup below.
+Every client runs the same command: `npx -y wotlk-data-mcp`.
 
 ### Claude Code
 
 ```sh
-claude mcp add --scope user --transport stdio wotlk -- npx -y wotlk-data-mcp
+claude mcp add wotlk-data -- npx -y wotlk-data-mcp
 ```
+
+Add `--scope user` to make it available in every project.
 
 ### Codex
 
 ```sh
-codex mcp add wotlk -- npx -y wotlk-data-mcp
+codex mcp add wotlk-data -- npx -y wotlk-data-mcp
 ```
 
-### Cursor and Grok Build
+Or add it to `~/.codex/config.toml`:
 
-For the [editor](https://docs.grok.com/build/agents-window/mcp), merge the [generic JSON](#generic-mcpservers-json) into `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (current project). Alternatively, in the [Grok Build terminal](https://docs.grok.com/build/features/mcp-servers), run `grok mcp add wotlk -- npx -y wotlk-data-mcp` and verify with `grok mcp list`.
-
-### Hermes Agent
-
-```sh
-hermes mcp add wotlk --command npx --args -y wotlk-data-mcp
+```toml
+[mcp_servers.wotlk-data]
+command = "npx"
+args = ["-y", "wotlk-data-mcp"]
 ```
 
 ### OpenClaw
 
 ```sh
-openclaw mcp add wotlk --no-probe --command npx --arg -y --arg wotlk-data-mcp
+openclaw mcp add wotlk-data --command npx --arg -y --arg wotlk-data-mcp
 ```
 
-### OpenCode
+Stop the Gateway first, or pass `--no-probe` while it runs.
 
-Run this from the project where you want to use the server. Add `--global` before `--` for all projects.
+### Hermes Agent
 
 ```sh
-opencode mcp add wotlk -- npx -y wotlk-data-mcp
+hermes mcp add wotlk-data --command npx --args -y wotlk-data-mcp
+```
+
+Or add it to `~/.hermes/config.yaml`:
+
+```yaml
+mcp_servers:
+  wotlk-data:
+    command: 'npx'
+    args: ['-y', 'wotlk-data-mcp']
 ```
 
 ### Pi
 
 ```sh
-pi mcp add wotlk -- npx -y wotlk-data-mcp
+pi mcp add wotlk-data -- npx -y wotlk-data-mcp
 ```
 
-### Oh My Pi
+Add `-l` to save it in the project's `.pi/mcp.json`, then run `/reload` in any open session.
 
-Run `/mcp add` inside `omp`. Choose **User** or **Project**, name the server `wotlk`, and use the local stdio launch command:
+### GitHub Copilot
+
+Copilot CLI:
 
 ```sh
-npx -y wotlk-data-mcp
+copilot mcp add wotlk-data -- npx -y wotlk-data-mcp
 ```
 
-Alternatively, merge the [generic JSON](#generic-mcpservers-json) into `~/.omp/agent/mcp.json` or `.omp/mcp.json`.
-
-### GitHub Copilot CLI
+VS Code:
 
 ```sh
-copilot mcp add wotlk -- npx -y wotlk-data-mcp
+code --add-mcp '{"name":"wotlk-data","type":"stdio","command":"npx","args":["-y","wotlk-data-mcp"]}'
 ```
 
-Inside an interactive session, you can instead run `/mcp add`, choose **STDIO**, and enter `npx -y wotlk-data-mcp` as the command.
+### OpenCode
+
+```sh
+opencode mcp add wotlk-data -- npx -y wotlk-data-mcp
+```
+
+Or add it to `opencode.json`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "wotlk-data": {
+        "type": "local",
+        "command": ["npx", "-y", "wotlk-data-mcp"]
+      }
+    }
+  }
+}
+```
 
 ### Generic `mcpServers` JSON
 
-Merge `wotlk` into your client's existing `mcpServers` object. The client launches the server over stdio; there is no server URL.
+Claude Desktop, Cursor, Windsurf and most other clients accept this format:
 
 ```json
 {
   "mcpServers": {
-    "wotlk": {
+    "wotlk-data": {
       "command": "npx",
       "args": ["-y", "wotlk-data-mcp"]
     }
@@ -112,86 +151,131 @@ Merge `wotlk` into your client's existing `mcpServers` object. The client launch
 }
 ```
 
-## First lookup
+To use your own catalog, add `"env": { "WOTLK_DATA_DB": "/path/to/12340.sqlite" }` or append `--db /path/to/12340.sqlite` to `args`.
 
-Start a new client session and ask:
+## Usage
 
-```text
-Use the wotlk MCP server to look up item 49623. Give me its name, item level, and source.
-```
+Ask your agent in plain language:
 
-The catalog identifies **Shadowmourne**, item level **284**, from `tdb:item_template`. The first call may take longer while the catalog downloads. If the client times out during that download, increase its MCP tool timeout or use a local snapshot.
+- "Where does Frostweave Cloth drop, and which vendors sell it?"
+- "Which materials do I need for 5 Heavy Frostweave Bandages? Give me a shopping list."
+- "What does rank 3 of Frostbolt do, and which trainer teaches it?"
+- "Which quests start from NPC 16631?"
+- "What does `GetItemInfo` return? Show me the `UNIT_HEALTH` event payload."
+- "Which client offsets cover the object manager?"
 
-### Batched lookup
+### The `lookup` tool
 
-**Breaking change in this checkout.** After switching from v0.2.0, refresh tool discovery and replace the seven previous tool names with `lookup`. Pass 1–20 operations in `requests`. Read `results` in request order. An invalid operation fails the batch.
+The server exposes one tool, `lookup`, which takes a `requests` array of 1 to 20 operations:
 
-For Fireball rank 1 and the Lua function that accepts its spell ID, send one call.
+| Operation | Purpose | Key arguments |
+| --- | --- | --- |
+| `search` | Find records by name, optionally filtered by type and filters | `query`, `types`, `match`, `filters` |
+| `record` | Read one record | `type`, `id`, `fields` |
+| `links` | Follow relationships (drops, sells, rewards, teaches, and more) | `type`, `id`, `direction`, `relation` |
+| `sources` | Show how to obtain an item: loot, vendor, craft or quest | `id` (item), `method` |
+| `materials` | Expand a crafting tree into base materials and a shopping list | `id` (item), `quantity`, `recipeChoices`, `buyItemIds` |
+| `lessons` | List the spells that a trainer NPC teaches | `id` (NPC), `query` |
+| `coverage` | Report which sources and domains the catalog includes | `types`, `includeSources` |
+
+Search filters: `quality`, `armorSubclass`, `inventoryType`, `acquisitionMethod`, `minRequiredLevel`, `maxRequiredLevel`, `minItemLevel`, `maxItemLevel`, `spellRank` and `subsystem`. Results are paged 10 at a time through `nextCursor`.
+
+Views: `brief` (default), `compact`, `detail`, `facts`, `full`, `list`, `summary` and `shopping`. Which views apply depends on the operation.
+
+Example request:
 
 ```json
 {
   "requests": [
-    {
-      "op": "search",
-      "types": ["spell"],
-      "query": "Fireball",
-      "match": "exact",
-      "filters": { "spellRank": 1 },
-      "fields": ["id", "name", "rank", "effects", "source", "locator"]
-    },
-    { "op": "record", "type": "lua-function", "id": "GetSpellInfo" }
+    { "op": "search", "types": ["item"], "query": "Linen Cloth", "match": "exact" },
+    { "op": "sources", "id": "2589", "method": "vendor", "limit": 1 },
+    { "op": "search", "types": ["lua-function"], "query": "GetItemInfo", "match": "exact" }
   ]
 }
 ```
 
-The results include spell `133`, its damage and periodic aura effects, and the documented `GetSpellInfo(id)` signature. To look up multiple IDs, include one `record` request per ID.
+Response (abridged):
 
-| Previous tool | Example entry in `requests` | Optional views in this checkout |
-| --- | --- | --- |
-| `search` | `{"op":"search","types":["item"],"query":"Shadowmourne","match":"exact"}` | `view:"detail"` |
-| `get_record` | `{"op":"record","type":"item","id":"49623","fields":["name","itemLevel"]}` | `view:"compact"`, `"facts"` or `"full"` |
-| `get_relationships` | `{"op":"links","type":"npc","id":"340","direction":"outgoing","relation":"sells","view":"compact"}` | `view:"compact"`, `"detail"`, `"list"` or `"summary"` |
-| `get_item_sources` | `{"op":"sources","id":"2589","method":"loot","view":"compact"}` | `view:"compact"` or `"detail"` |
-| `get_trainer_spells` | `{"op":"lessons","id":"5513","query":"Smelt"}` | `view:"detail"` or `"list"` |
-| `get_crafting_materials` | `{"op":"materials","id":"2841","quantity":15}` | `view:"detail"` or `"shopping"` |
-| `get_coverage` | `{"op":"coverage","types":["item"]}` | `coverage:"compact"` or `"full"` |
+```json
+{
+  "results": [
+    { "records": [{ "id": "2589", "name": "Linen Cloth", "type": "item", "quality": "normal" }] },
+    {
+      "item": { "id": "2589", "name": "Linen Cloth" },
+      "status": "known",
+      "sources": [
+        {
+          "kind": "vendor",
+          "owner": { "type": "npc", "id": "16631", "name": "Andra" },
+          "source": "tdb:npc_vendor",
+          "locator": "npc_vendor[entry=16631,item=2589,ExtendedCost=0]",
+          "moneyCopper": 55
+        }
+      ]
+    },
+    {
+      "records": [
+        {
+          "id": "GetItemInfo",
+          "type": "lua-function",
+          "signature": "name, link, quality, iLevel, reqLevel, class, subclass, maxStack, equipSlot, texture, vendorPrice = GetItemInfo(itemID) ..."
+        }
+      ]
+    }
+  ]
+}
+```
 
-- Brief results are the default. Use `fields` only with brief `search` and `record` operations. Select up to 32 keys, including flattened summary fields. Missing values are omitted. Offset warnings remain visible. Use record `facts` for gameplay or Lua documentation and `full` for raw values.
-- Search defaults to substring matching. Use `exact` or `prefix` when possible. Check `suggestions` on misses. A single spell match includes available effects by default. Include `effects` in `fields` for lists or projections.
-- Pages default to 10 rows. Set `limit` to 20 for the old page size or up to 100. Pass each `nextCursor` as `cursor` with unchanged filters.
-- Use `view:"compact"` for multi-row `links` and `sources` pages. Each table lists shared values in `common`. Read each entry in `rows` in `columns` order. A null cell means no value. Column sets can change between pages. For a single result, brief is usually smaller.
-- Compact sources flatten the owner into `ownerType`, `ownerId` and `ownerName`. Direct loot uses `pathSource`, `pathLocator` and an optional `questRequired` flag. Multi-step paths retain their ordered `path` evidence. The unpaged overview is unchanged.
-- Sources default to loot. Use `method:"overview"` without paging for one example per method, or `view:"detail"` for seller locations and extended costs. Unknown means the catalog lacks evidence.
+## What's in the catalog
 
-### Cache verification
+| Source | Contents |
+| --- | --- |
+| TrinityCore 3.3.5 world database (TDB 335.26091) | Items, NPCs, game objects, spawns, waypoints, loot tables, vendors, trainers, quests and quest POIs, gossip, conditions, world events, spawn pools, SmartAI scripts and player stats |
+| Client DBC tables (246, enGB) | Spells and effects, achievements, areas and maps, factions, skills, item display and enchantments, taxi paths, game tables and more |
+| Lua API | 2,137 functions, 558 events, 38 widget types and 3,358 widget methods, with FrameXML corroboration |
+| Client offsets | 788 Windows x86 offsets for objects, units, spells, Lua, UI, networking, movement, caches and Warden ([docs/offsets](docs/offsets)) |
 
-To check the managed download for [this build](#run-from-a-checkout), close connected clients and run `node dist/index.mjs repair` from the repository root. The npm v0.2.0 CLI has no `repair` command.
+Run `{ "op": "coverage" }` to list every record type and source.
 
-This verifies the managed cache against the build's checksum and downloads a replacement if needed. For `dist/catalog.sqlite`, rerun `node scripts/restore-catalog.mjs`. Repair leaves local databases selected with `--db` or `WOTLK_DATA_DB` untouched.
+## Configuration
 
-### Use a local snapshot
+The server picks a catalog in this order:
 
-If you already have a compatible build 12340 SQLite snapshot, append `--db` and its absolute path to the server's arguments, after `wotlk-data-mcp`. You can instead set `WOTLK_DATA_DB` in the server process environment. Restart the client after changing or replacing the snapshot. To use the cache in a fully offline setup, make the CLI and its dependencies available locally too; `npx` can contact npm independently of the catalog.
+1. `--db /path/to/12340.sqlite`
+2. The `WOTLK_DATA_DB` environment variable
+3. `$XDG_DATA_HOME/wotlk-data-mcp/12340.sqlite` (default `~/.local/share/wotlk-data-mcp/12340.sqlite`)
+4. The release catalog, downloaded, checksum-verified and cached on the first query
+
+| Variable                  | Purpose                                                         |
+| ------------------------- | --------------------------------------------------------------- |
+| `WOTLK_DATA_DB`           | Path to a catalog to serve                                      |
+| `XDG_DATA_HOME`           | Base directory for the local and cached catalogs                |
+| `WOTLK_DATA_GITHUB_TOKEN` | GitHub token for downloading the catalog from a private release |
+
+## CLI
+
+```sh
+npx -y wotlk-data-mcp [--db PATH]   # Serve the catalog over MCP stdio
+npx -y wotlk-data-mcp repair        # Verify the cached catalog and redownload it if needed
+npx -y wotlk-data-mcp import [--world SQL] [--dbc DIR] [--lua DIR] [--offsets DIR] [--output PATH]
+```
+
+`import` rebuilds the whole snapshot from your own sources, such as a customized world database or a different client. It replaces the existing snapshot, so supply every input you want to keep, then restart connected MCP clients.
 
 ## Development
 
-From a checkout, with Node.js 24.12.0 or later and [Vite+](https://viteplus.dev/guide/) installed:
-
 ```sh
-vp install
-vp check
-vp test
-vp run build
+vp install                          # Install dependencies
+vp run build                        # Bundle the CLI into dist/index.mjs
+node scripts/restore-catalog.mjs    # Rebuild dist/catalog.sqlite from data/ parts
+node dist/index.mjs --db dist/catalog.sqlite
+vp check                            # Format, lint and type-check
+vp test                             # Run the test suite
+vp run benchmark                    # Measure latency, throughput, memory and tokens
 ```
 
-Run `vp hooks enable` once per clone to enable the pre-commit check on staged files. Verify it with `vp hooks status`.
+See [AGENTS.md](AGENTS.md) for contributor guidelines and [docs/performance.md](docs/performance.md) for benchmark results.
 
-To include the Lua import test locally, download `api-functions.json`, `events.json` and `widgets.json` from the [pinned MilkyWay data directory](https://github.com/suprsokr/milkyway-codex-mcp/tree/7d240972523b4a326409d26b86d30c9bd6cd0a7b/src/data) into one directory. Run `WOTLK_LUA_TEST_DIR=/path/to/data vp test`. CI downloads the files automatically. The importer verifies their checksums.
+## License
 
-### Run from a checkout
-
-The build bundles all runtime dependencies. Run `node scripts/restore-catalog.mjs` to restore the archive parts from the checkout. This writes or replaces `dist/catalog.sqlite` and needs about 3 GB of free space.
-
-In your MCP client, use `node` as the command and pass the absolute path to `dist/index.mjs`, then `--db` and the absolute path to `dist/catalog.sqlite`.
-
-Run `vp run benchmark` after restoring the catalog. See [measurements and query plans](docs/performance.md) for prerequisites, comparison commands and results.
+[MIT](package.json). The DBC layout metadata is adapted from [WoWDBDefs](https://github.com/wowdev/WoWDBDefs) under CC BY-SA 4.0. See [NOTICE](NOTICE) for details.
