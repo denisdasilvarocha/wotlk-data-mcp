@@ -68,8 +68,8 @@ interface LootEntry extends Evidence {
   referenceId: string | null
 }
 
-const methods = ['loot', 'vendor', 'craft', 'quest'] as const
-type Method = (typeof methods)[number]
+export const acquisitionMethods = ['loot', 'vendor', 'craft', 'quest'] as const
+type Method = (typeof acquisitionMethods)[number]
 type ItemSourcesArgs = PageArgs & { method?: Method | 'all' }
 type EvidenceStatus = 'known' | 'unknown' | 'missing-entity'
 
@@ -357,7 +357,6 @@ function objectSpawns(
       let difficulties = mapId === null ? undefined : maps.get(mapId)
       if (mapId !== null && !difficulties) {
         difficulties = new Map()
-        // Range-scan only the small DBC type, not all incoming links to a continent.
         for (const mode of db
           .prepare(`
           SELECT id,name,source,locator,json_extract(summary,'$.Difficulty') AS difficulty,
@@ -409,7 +408,6 @@ function vendorPrice(
 ): VendorPrice {
   const baseBuyPriceCopper = number(item.BuyPrice)
   const flags = number(item.FlagsExtra)
-  // TrinityCore ITEM_FLAG2_DONT_IGNORE_BUY_PRICE applies BuyPrice alongside ExtendedCost.
   const moneyCopper =
     extendedCostId === 0 || (flags !== null && (flags & 4) !== 0)
       ? baseBuyPriceCopper
@@ -470,10 +468,10 @@ export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSource
   const id = stringArg(args.id, 'id', 1024)
   const limit = pageSize(args.limit)
   const selected = args.method ?? 'loot'
-  if (selected !== 'all' && !methods.includes(selected)) {
+  if (selected !== 'all' && !acquisitionMethods.includes(selected)) {
     throw new Error('Invalid acquisition method')
   }
-  const requested = selected === 'all' ? methods : [selected]
+  const requested = selected === 'all' ? acquisitionMethods : [selected]
   const allScope = selected === 'all' ? cursorScope(['item-sources', id, 'all']) : undefined
   let start = 0
   let { cursor } = args
@@ -490,7 +488,6 @@ export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSource
   let nextCursor: string | undefined
   let vendor: ReturnType<typeof derivedVendorSales> | undefined
   for (const method of requested.slice(start)) {
-    // Keep the original loot cursor format valid for both implicit and explicit loot lookups.
     const scope = cursorScope(
       method === 'loot' ? ['item-sources', id] : ['item-sources', id, method]
     )

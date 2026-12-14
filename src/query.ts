@@ -218,7 +218,6 @@ const recordTypesQuery = `
   SELECT type FROM record_types WHERE type IS NOT NULL
 `
 
-// Skip directly to the next type in each index, rather than scanning every link.
 const linkTypesQuery = `
   WITH RECURSIVE from_types(type) AS (
     SELECT min(from_type) FROM links INDEXED BY links_from
@@ -681,8 +680,6 @@ function substringCandidate(db: DatabaseSync, query: string): string | undefined
   ) {
     return undefined
   }
-  // Intersect a few required trigrams; the normal substring predicate still
-  // verifies the whole string. This avoids positional postings in the index.
   const grams = new Set(
     [0, last >>> 1, last].map((start) => chars.slice(start, start + 3).join(''))
   )
@@ -703,7 +700,6 @@ function suggestRecords(
   const leadingType = types?.length === 1 ? types : []
   const typeConstraint = leadingType.length ? 'type = ? AND' : ''
   const where = filters.conditions.length ? `WHERE ${filters.conditions.join(' AND ')}` : ''
-  // Examine bounded index neighborhoods around the query and common early transpositions.
   const statements = [
     ['<', 'name_key DESC, type DESC, id DESC'],
     ['>=', searchOrder]
@@ -810,7 +806,6 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
     'search',
     query,
     types,
-    // Keep existing cursors valid as acquisition evidence grows.
     conditions.map((condition) => {
       if (condition === vendorItemPredicate) {
         return directVendorItemPredicate
@@ -856,7 +851,6 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
     if (candidate) {
       tierValues.unshift(candidate)
     }
-    // Read record payloads only after selecting the page of keys.
     const rows = db
       .prepare(`
       WITH page AS MATERIALIZED (
@@ -960,13 +954,15 @@ export function detail(db: DatabaseSync, args: DetailArgs): DetailResult | Compa
   }
 }
 
+const outgoing = 'l.from_type = $type AND l.from_id = $id'
+const incoming = 'l.to_type = $type AND l.to_id = $id'
+
 interface RelationshipFilters extends RecordKey {
   direction: Direction | 'both'
   relation: string | undefined
   endpoint: string
   endpointBindings: { $type: string; $id: string }
   isOutgoing: string
-  predicate: string
   bindings: Record<string, string>
 }
 
@@ -978,8 +974,6 @@ function relationshipFilters(args: RelationshipArgs): RelationshipFilters {
     throw new Error('direction must be outgoing, incoming, or both')
   }
   const relation = args.relation === undefined ? undefined : stringArg(args.relation, 'relation')
-  const outgoing = 'l.from_type = $type AND l.from_id = $id'
-  const incoming = 'l.to_type = $type AND l.to_id = $id'
   const isOutgoing =
     direction === 'outgoing' ? '1' : direction === 'incoming' ? '0' : `(${outgoing})`
   const endpoint =
@@ -988,7 +982,6 @@ function relationshipFilters(args: RelationshipArgs): RelationshipFilters {
       : direction === 'outgoing'
         ? outgoing
         : incoming
-  const predicate = `${endpoint}${relation === undefined ? '' : ' AND l.relation = $relation'}`
   const endpointBindings = { $type: type, $id: id }
   const bindings = {
     ...endpointBindings,
@@ -1002,7 +995,6 @@ function relationshipFilters(args: RelationshipArgs): RelationshipFilters {
     endpoint,
     endpointBindings,
     isOutgoing,
-    predicate,
     bindings
   }
 }
@@ -1017,15 +1009,23 @@ function relationshipRows(
   bindings: Record<string, string>
   vendor?: ReturnType<typeof derivedVendorSales>
 } {
-  const predicate = allRelations ? filters.endpoint : filters.predicate
+  const { type, direction, relation } = filters
   const bindings = allRelations ? filters.endpointBindings : filters.bindings
-  const raw = `SELECT l.*, '' AS sale_key FROM links l WHERE ${predicate}${
-    paginated ? ' AND l.link_id >= $linkId' : ''
-  }`
-  if (!allRelations && filters.relation !== undefined && filters.relation !== 'sells') {
+  const endpoints =
+    paginated && direction === 'both'
+      ? [outgoing, `${incoming} AND NOT (${outgoing})`]
+      : [filters.endpoint]
+  const byRelation = allRelations || relation === undefined ? '' : ' AND l.relation = $relation'
+  const afterCursor = paginated ? ' AND l.link_id >= $linkId' : ''
+  const raw = endpoints
+    .map(
+      (endpoint) =>
+        `SELECT l.*, '' AS sale_key FROM links l WHERE ${endpoint}${byRelation}${afterCursor}`
+    )
+    .join(' UNION ALL ')
+  if (!allRelations && relation !== undefined && relation !== 'sells') {
     return { sql: raw, bindings }
   }
-  const { type, direction } = filters
   if (
     (type === 'item' && direction !== 'outgoing') ||
     ((type === 'npc' || type === 'npc-spawn') && direction !== 'incoming')

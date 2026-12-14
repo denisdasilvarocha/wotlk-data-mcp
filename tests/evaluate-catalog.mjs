@@ -1,3 +1,4 @@
+import { checkAgentViews } from './agent-views.mjs'
 import assert from 'node:assert/strict'
 
 const item = { type: 'item', id: '49623' }
@@ -338,8 +339,10 @@ async function discover(client) {
   ])
   assert.equal(schema.get_crafting_materials.id.type, 'string')
   assert.equal(schema.get_crafting_materials.quantity.type, 'integer')
-  assert.deepEqual(schema.get_record.view.enum.toSorted(), ['compact', 'full'])
-  assert.deepEqual(schema.get_relationships.view.enum.toSorted(), ['detail', 'summary'])
+  assert.deepEqual(schema.get_trainer_spells.view.enum.toSorted(), ['detail', 'list'])
+  assert.deepEqual(schema.get_crafting_materials.view.enum.toSorted(), ['detail', 'shopping'])
+  assert.deepEqual(schema.get_record.view.enum.toSorted(), ['compact', 'facts', 'full'])
+  assert.deepEqual(schema.get_relationships.view.enum.toSorted(), ['detail', 'list', 'summary'])
   assert.deepEqual(schema.get_relationships.direction.enum.toSorted(), [
     'both',
     'incoming',
@@ -351,6 +354,7 @@ async function discover(client) {
     'all',
     'craft',
     'loot',
+    'overview',
     'quest',
     'vendor'
   ])
@@ -450,7 +454,6 @@ async function checkMaterialGaps(client) {
   const choice = alternate.issues.find(
     (i) => i.itemId === '36860' && i.code === 'alternate-recipes'
   )
-  // 49244 is an on-use item conversion, not a profession recipe.
   assert.deepEqual(choice?.spells.map((s) => s.id).toSorted(), ['53773', '53784'])
   assert.deepEqual(alternate.shoppingList, [])
   await Promise.all(
@@ -500,7 +503,6 @@ function checkBlade(p, [id, object, spawn, mask, mode, dbcId, row, lootTable, po
 }
 
 async function checkTransportChest(client) {
-  // The Gunship Armory spawns on transport maps, not on map 631.
   const transport = await readPage(client, 'get_item_sources', { id: '50345', method: 'loot' })
   const spawns = transport.sources.flatMap((s) => s.objectSpawns.spawns)
   assert.deepEqual(spawns.map((s) => s.mapId).toSorted(), ['672', '673'])
@@ -534,6 +536,7 @@ function checkVendorPrice(p) {
 
 export async function evaluateCatalog(client) {
   await discover(client)
+  await checkAgentViews(client)
   await checkPages(client, 'search', craftedPlate, 'records')
   await checkMaterialGaps(client)
   await checkTransportChest(client)

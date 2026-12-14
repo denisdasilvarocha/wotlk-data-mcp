@@ -124,6 +124,25 @@ The catalog identifies **Shadowmourne**, item level **284**, from `tdb:item_temp
 
 For names rather than IDs, ask for an exact match and specify the record type. When a name is shared, check rank, faction, or difficulty before choosing a result.
 
+### Smaller tool responses
+
+| Goal | Tool | Arguments |
+| --- | --- | --- |
+| Find an item by name | `search` | `{"types":["item"],"query":"Shadowmourne","match":"exact"}` |
+| Get gameplay facts or a Lua signature | `get_record` | `{"type":"spell","id":"133","view":"facts"}` |
+| List stock with source references | `get_relationships` | `{"type":"npc","id":"340","relation":"sells","direction":"outgoing","view":"list"}` |
+| Check acquisition methods | `get_item_sources` | `{"id":"2589","method":"overview"}` |
+| Get one seller with price and location | `get_item_sources` | `{"id":"2589","method":"vendor","limit":1}` |
+| List trainer spells by name and rank | `get_trainer_spells` | `{"id":"5513","view":"list","query":"Smelt"}` |
+| Get shopping totals and blockers | `get_crafting_materials` | `{"id":"2841","quantity":15,"view":"shopping"}` |
+| Check one domain | `get_coverage` | `{"types":["item"]}` |
+
+Use `overview` without `limit` or `cursor`. It returns one example per known method. If `more` is true, request that method to page from the beginning. An unknown result means the catalog lacks evidence. Method `all` pages through loot before vendors, crafting and quests.
+
+Use relationship `summary` for counts, `detail` for link quantities or lesson requirements, and record `full` for raw fields and complete Lua documentation. For paged results, pass `nextCursor` as `cursor` with the same filters.
+
+### Cache verification
+
 If you suspect corruption in the downloaded catalog, close connected clients and run:
 
 ```sh

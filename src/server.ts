@@ -1,25 +1,24 @@
 import packageInfo from '../package.json' with { type: 'json' }
-import { craftingMaterials } from './crafting.ts'
-import { npcFacts } from './gameplay-location.ts'
-import { spellFacts } from './gameplay-spell.ts'
-import { coverage, detail, relationships, search } from './query.ts'
-import { rewardFacts } from './rewards.ts'
-import { itemSources, trainerSpells } from './services.ts'
-import { verifyCatalog } from './storage.ts'
+import { readLessons, readLinks, readMaterials } from './agent-views/lists.ts'
+import { readRecord } from './agent-views/records.ts'
+import { readSources } from './agent-views/source-overview.ts'
+import { catalogProvider } from './catalog-provider.ts'
+import { coverage, search } from './query.ts'
+import { acquisitionMethods } from './services.ts'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
-import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 
 import type { CallToolResult } from '@modelcontextprotocol/server'
+import type { DatabaseSync } from 'node:sqlite'
 
 const recordKey = {
-  type: z.string().min(1).describe('Record type, e.g. item, npc, quest, spell or lua-function'),
-  id: z.string().min(1).describe('Source ID as a string')
+  type: z.string().min(1).describe('E.g. item, npc, quest, spell, lua-function'),
+  id: z.string().min(1).describe('Source ID')
 }
 
 const page = {
-  limit: z.number().int().min(1).max(100).optional().describe('Page size, default 20'),
+  limit: z.number().int().min(1).max(100).optional().describe('Default 20. Use 1 for one example.'),
   cursor: z.string().min(1).optional().describe('nextCursor with unchanged filters')
 }
 
@@ -32,37 +31,8 @@ function toolResult(data: object): CallToolResult {
   return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }] }
 }
 
-function openCatalog(path: string): DatabaseSync {
-  const db = new DatabaseSync(path, { readOnly: true })
-  try {
-    verifyCatalog(db)
-  } catch (cause) {
-    db.close()
-    throw new Error(
-      `Cannot serve ${path}. Select a build 12340 catalog or recreate it with wotlk-data-mcp import.`,
-      { cause }
-    )
-  }
-  process.once('exit', () => db.close())
-  return db
-}
-
 export function serve(path: string | (() => Promise<string>)): void {
-  const catalog = typeof path === 'string' ? openCatalog(path) : path
-  let pending: Promise<DatabaseSync> | undefined
-
-  function getDb(): Promise<DatabaseSync> {
-    return (pending ??=
-      typeof catalog === 'function'
-        ? catalog()
-            .then(openCatalog)
-            .catch((error: unknown) => {
-              pending = undefined
-              throw error
-            })
-        : Promise.resolve(catalog))
-  }
-
+  const getDb = catalogProvider(path)
   serveStdio(() => createServer(getDb), {
     onerror(error): void {
       process.stderr.write(`${error.message}\n`)
@@ -75,7 +45,7 @@ function createServer(getDb: () => Promise<DatabaseSync>): McpServer {
     { name: packageInfo.name, version: packageInfo.version },
     {
       instructions:
-        'Offline Wrath 3.3.5a build 12340. Use typed exact search for whole names. For Lua, use get_record with type="lua-function" or "lua-event", the symbol as id, and view="full". Scope get_coverage with types. Check same-name ranks, hands, factions and difficulties. Unknown is not absence. Cite source and locator, not a DBC ID as its row.'
+        'Wrath 3.3.5a build 12340. Prefer typed exact names. Check ranks, hands, factions and difficulties. For Lua use get_record with lua-function or lua-event and symbol ID. Unknown does not imply absence. Cite source and locator. Use DBC row locators.'
     }
   )
 
@@ -83,7 +53,7 @@ function createServer(getDb: () => Promise<DatabaseSync>): McpServer {
     'search',
     {
       description:
-        'Find names, symbols or IDs. Gear filters include acquisition method; craft results include creating spells. Use spellRank to filter spell ranks.',
+        'Find names, symbols or IDs. Specify types and match=exact for known names, spellRank for ranks. Crafted gear includes recipes.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         query: z.string().optional().describe('English name, documented symbol, or source ID'),
@@ -95,7 +65,7 @@ function createServer(getDb: () => Promise<DatabaseSync>): McpServer {
             quality: nonnegativeInteger,
             armorSubclass: nonnegativeInteger,
             inventoryType: nonnegativeInteger.describe('Equipment slot ID, e.g. 8 for feet'),
-            acquisitionMethod: z.enum(['loot', 'vendor', 'craft', 'quest']).optional(),
+            acquisitionMethod: z.enum(acquisitionMethods).optional(),
             minRequiredLevel: nonnegativeInteger,
             maxRequiredLevel: nonnegativeInteger,
             minItemLevel: nonnegativeInteger,
@@ -113,56 +83,45 @@ function createServer(getDb: () => Promise<DatabaseSync>): McpServer {
   server.registerTool(
     'get_record',
     {
-      description:
-        'Read a typed ID. Compact gives summary and provenance. Full adds raw fields, source revision and gameplay facts.',
+      description: 'Read a known ID with source and locator.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         ...recordKey,
-        view: z.enum(['compact', 'full']).optional().describe('Default: compact.'),
+        view: z
+          .enum(['compact', 'facts', 'full'])
+          .optional()
+          .describe('Default compact. Facts adds gameplay or Lua signature. Full adds raw fields.'),
         coverage: coverageMode
       })
     },
-    async (args): Promise<CallToolResult> => {
-      const db = await getDb()
-      if (args.view !== 'full') {
-        return toolResult(detail(db, { ...args, view: 'compact' }))
-      }
-      const data = detail(db, { ...args, view: 'full' })
-      const { record } = data
-      if (!record) {
-        return toolResult(data)
-      }
-      const gameplay = rewardFacts(db, record) ?? npcFacts(db, record) ?? spellFacts(db, record)
-      return toolResult(gameplay ? { ...data, record: { ...record, gameplay } } : data)
-    }
+    async (args): Promise<CallToolResult> => toolResult(readRecord(await getDb(), args))
   )
 
   server.registerTool(
     'get_relationships',
     {
       description:
-        'Read links with evidence or discover relation names with summary. NPC stock: outgoing sells. Quest NPCs: incoming starts or ends. Recipe ingredients: outgoing reagent, with quantity in detail.count.',
+        'Use summary for counts. Detail for evidence. NPC stock outgoing sells, quest NPCs incoming starts/ends, ingredients outgoing reagent with detail.count.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         ...recordKey,
         direction: z.enum(['outgoing', 'incoming', 'both']).optional(),
         relation: z.string().min(1).optional().describe('Relation from the summary, e.g. sells.'),
         view: z
-          .enum(['summary', 'detail'])
+          .enum(['summary', 'detail', 'list'])
           .optional()
-          .describe('Default: detail. Only detail accepts paging.'),
+          .describe('Default detail. List for linked names and IDs. Summary has no paging.'),
         coverage: coverageMode,
         ...page
       })
     },
-    async (args): Promise<CallToolResult> => toolResult(relationships(await getDb(), args))
+    async (args): Promise<CallToolResult> => toolResult(readLinks(await getDb(), args))
   )
 
   server.registerTool(
     'get_coverage',
     {
-      description:
-        'Count catalog domains or check specific types. Full lists types and gaps. includeSources enables paging through source revisions and import status.',
+      description: 'Scope with types. Full lists gaps. Page revisions with includeSources.',
       annotations: readOnly,
       inputSchema: z.strictObject({
         types,
@@ -178,18 +137,18 @@ function createServer(getDb: () => Promise<DatabaseSync>): McpServer {
     'get_item_sources',
     {
       description:
-        'Find item acquisition evidence. Use vendor for prices and seller locations, craft for creating spells, quest for rewards, loot for drops and difficulties, or all. Label estimated coordinates.',
+        'Select vendor for prices and locations, craft for spells, quest for rewards, loot for drops. Method all lists loot first and may take many calls. Label estimated coordinates.',
       annotations: readOnly,
       inputSchema: z.strictObject({
-        id: recordKey.id.describe('Item ID as a string'),
+        id: recordKey.id.describe('Item ID'),
         method: z
-          .enum(['loot', 'vendor', 'craft', 'quest', 'all'])
+          .enum([...acquisitionMethods, 'all', 'overview'])
           .optional()
-          .describe('Default: loot.'),
+          .describe('Default loot. Use overview for one example per method without paging.'),
         ...page
       })
     },
-    async (args): Promise<CallToolResult> => toolResult(itemSources(await getDb(), args))
+    async (args): Promise<CallToolResult> => toolResult(readSources(await getDb(), args))
   )
 
   server.registerTool(
@@ -200,6 +159,10 @@ function createServer(getDb: () => Promise<DatabaseSync>): McpServer {
       annotations: readOnly,
       inputSchema: z.strictObject({
         id: recordKey.id.describe('Finished item ID as a string, not a spell ID'),
+        view: z
+          .enum(['shopping', 'detail'])
+          .optional()
+          .describe('Shopping for totals and recipes. Default detail includes steps.'),
         quantity: z.int().positive().optional().describe('Finished items wanted, default 1'),
         recipeChoices: z
           .record(z.string().min(1), z.string().min(1))
@@ -208,22 +171,25 @@ function createServer(getDb: () => Promise<DatabaseSync>): McpServer {
         buyItemIds: z.array(z.string().min(1)).optional().describe('Intermediates to buy as-is')
       })
     },
-    async (args): Promise<CallToolResult> => toolResult(craftingMaterials(await getDb(), args))
+    async (args): Promise<CallToolResult> => toolResult(readMaterials(await getDb(), args))
   )
 
   server.registerTool(
     'get_trainer_spells',
     {
-      description:
-        'Find NPC trainer lessons with spell IDs, ranks and evidence. Filter by spell name. An empty match leaves the lesson unknown.',
+      description: 'Filter NPC lessons by query when known. Empty means unknown.',
       annotations: readOnly,
       inputSchema: z.strictObject({
-        id: recordKey.id.describe('NPC (creature) ID as a string'),
-        query: z.string().min(1).optional().describe('Filter lessons by spell name'),
+        id: recordKey.id.describe('NPC ID'),
+        view: z
+          .enum(['list', 'detail'])
+          .optional()
+          .describe('List names and ranks or default detail with requirements.'),
+        query: z.string().min(1).optional().describe('Spell name or ID'),
         ...page
       })
     },
-    async (args): Promise<CallToolResult> => toolResult(trainerSpells(await getDb(), args))
+    async (args): Promise<CallToolResult> => toolResult(readLessons(await getDb(), args))
   )
 
   return server
