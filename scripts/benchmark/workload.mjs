@@ -1,3 +1,4 @@
+import { lookup } from '../catalog-client.mjs'
 import { DatabaseSync } from 'node:sqlite'
 
 const item = { type: 'item', id: '49623' }
@@ -42,32 +43,30 @@ export function request(modern, [, op, args]) {
     return { name: tools[op], arguments: args }
   }
   const { view: _view, ...params } = args
-  return { name: 'lookup', arguments: { requests: [{ op, ...params }] } }
-}
-
-function batch(requests) {
-  return [{ name: 'lookup', arguments: { requests } }]
+  return lookup([{ op, ...params }])
 }
 
 export function tasks(modern) {
   const items = ['49623', '2840', '728', '2841', '118'].map((id) => ({ type: 'item', id }))
   return {
     spellAndLua: modern
-      ? batch([
-          {
-            op: 'search',
-            ...fireball,
-            fields: ['id', 'name', 'rank', 'effects', 'source', 'locator']
-          },
-          { op: 'record', ...lua }
-        ])
+      ? [
+          lookup([
+            {
+              op: 'search',
+              ...fireball,
+              fields: ['id', 'name', 'rank', 'effects', 'source', 'locator']
+            },
+            { op: 'record', ...lua }
+          ])
+        ]
       : [
           request(false, ['', 'search', fireball]),
           request(false, cases[1]),
           request(false, cases[2])
         ],
     fiveItems: modern
-      ? batch(items.map((entry) => ({ op: 'record', ...entry })))
+      ? [lookup(items.map((entry) => ({ op: 'record', ...entry })))]
       : items.map((entry) => request(false, ['', 'record', entry]))
   }
 }

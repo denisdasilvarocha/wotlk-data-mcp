@@ -54,8 +54,12 @@ export async function discover(client) {
   assert.equal(schema.cursor.type, 'string')
 }
 
+export function lookup(requests) {
+  return { name: 'lookup', arguments: { requests } }
+}
+
 export async function batch(client, requests) {
-  const result = await client.callTool({ name: 'lookup', arguments: { requests } })
+  const result = await client.callTool(lookup(requests))
   if (result.isError) {
     assert.fail(`${JSON.stringify(requests)}: ${JSON.stringify(result.content)}`)
   }
@@ -66,14 +70,18 @@ export async function batch(client, requests) {
   return results
 }
 
-export async function read(client, op, args) {
+export function detailed(op, args) {
   const view = op === 'coverage' ? undefined : op === 'record' ? 'compact' : 'detail'
-  const [result] = await batch(client, [{ op, view, ...args }])
+  return { op, view, ...args }
+}
+
+export async function read(client, op, args) {
+  const [result] = await batch(client, [detailed(op, args)])
   return result
 }
 
 export async function checkInvalid(client, op, args) {
   const request = { op, ...args }
-  const result = await client.callTool({ name: 'lookup', arguments: { requests: [request] } })
+  const result = await client.callTool(lookup([request]))
   assert.equal(result.isError, true, JSON.stringify(request))
 }

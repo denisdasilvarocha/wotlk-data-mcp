@@ -1,8 +1,10 @@
+import { sequential, withSession } from './session.mjs'
 import { cases, distinct, request, tasks } from './workload.mjs'
-import { Client } from '@modelcontextprotocol/client'
-import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 
 const { values } = parseArgs({
@@ -32,25 +34,6 @@ function rss(pid) {
   )
 }
 
-async function connect() {
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [values.cli, '--db', values.db]
-  })
-  const client = new Client(
-    { name: 'catalog-benchmark', version: '1.0.0' },
-    { versionNegotiation: { mode: { pin: '2026-07-28' } } }
-  )
-  const before = performance.now()
-  await client.connect(transport)
-  const { tools } = await client.listTools()
-  const startup = performance.now() - before
-  const modern = tools.some((t) => t.name === 'lookup')
-  texts.definitions = JSON.stringify(tools)
-  texts.instructions = client.getInstructions()
-  return { client, modern, startup, pid: transport.pid }
-}
-
 async function call(client, input) {
   const start = performance.now()
   const result = await client.callTool(input)
@@ -59,10 +42,6 @@ async function call(client, input) {
     assert.fail(JSON.stringify(result.content))
   }
   return { ms, text: result.content[0].text }
-}
-
-function sequential(items, run) {
-  return items.reduce((done, item, i) => done.then(() => run(item, i)), Promise.resolve())
 }
 
 async function timedRound(client, inputs, times) {
@@ -90,6 +69,7 @@ async function throughput(client, inputs) {
 async function profile({ client, pid, modern }, inputs) {
   const times = cases.map(() => [])
   await sequential(Array.from({ length: rounds }), () => timedRound(client, inputs, times))
+  report.repeatedMixMs = stats(times.flat())
   report.latencyMs = metrics(times)
   report.callsPerSecond = await throughput(client, Array.from({ length: 10 }, () => inputs).flat())
   const fresh = {}
@@ -117,22 +97,31 @@ async function profile({ client, pid, modern }, inputs) {
 
 const starts = []
 const first = cases.map(() => [])
-await sequential(Array.from({ length: 10 }), async (_, n) => {
-  const session = await connect()
-  try {
-    starts.push(session.startup)
-    const inputs = cases.map((entry) => request(session.modern, entry))
-    if (!n) {
-      report.startupRSSMiB = rss(session.pid)
-    }
-    await timedRound(session.client, inputs, first)
-    if (!n) {
-      await profile(session, inputs)
-    }
-  } finally {
-    await session.client.close()
+async function measure(session) {
+  const initial = starts.length === 0
+  starts.push(session.startup)
+  const inputs = cases.map((entry) => request(session.modern, entry))
+  if (initial) {
+    texts.definitions = JSON.stringify(session.tools)
+    texts.instructions = session.client.getInstructions()
+    report.startupRSSMiB = rss(session.pid)
   }
-})
+  await timedRound(session.client, inputs, first)
+  if (initial) {
+    await profile(session, inputs)
+  }
+}
+
+const directory = mkdtempSync(join(tmpdir(), 'catalog-benchmark-'))
+const peakFile = join(directory, 'peak-rss')
+try {
+  await withSession(values.cli, values.db, measure, peakFile)
+  report.peakRSSMiB = Math.round(Number(readFileSync(peakFile, 'utf8')) / 1024)
+} finally {
+  rmSync(directory, { recursive: true, force: true })
+}
+await sequential(Array.from({ length: 9 }), () => withSession(values.cli, values.db, measure))
+report.firstPassMixMs = stats(first.flat())
 report.firstPassMs = metrics(first)
 report.startupMs = stats(starts)
 const tokenizer =
