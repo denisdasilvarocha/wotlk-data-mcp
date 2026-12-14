@@ -1,5 +1,6 @@
 import { assertItemLookup, callTool } from '../scripts/verify-catalog.mjs'
 import { createWriter } from '../src/storage.ts'
+import { checkFixtureViews } from './agent-views.mjs'
 import { evaluateCatalog } from './evaluate-catalog.mjs'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
@@ -49,13 +50,6 @@ function prepareCatalog(manifest) {
     db.close()
   }
   return catalog
-}
-
-async function assertFixtureLookup(client) {
-  const { type, id } = fixtureRecord
-  const lookup = await callTool(client, 'get_record', { type, id })
-  assert.deepEqual(lookup.structuredContent.record, fixtureRecord)
-  assert.deepEqual(JSON.parse(lookup.content[0].text), lookup.structuredContent)
 }
 
 async function checkSnapshot(client) {
@@ -159,7 +153,7 @@ try {
     if (values.fixture) {
       const { tools } = await client.listTools()
       assert(tools.some(({ name }) => name === 'get_record'))
-      await assertFixtureLookup(client)
+      await checkFixtureViews(client, fixtureRecord)
     } else {
       await checkSnapshot(client)
     }
@@ -176,7 +170,7 @@ try {
     await legacy.connect(new StdioClientTransport(stdio))
     assert.equal(legacy.getNegotiatedProtocolVersion(), '2025-11-25')
     if (values.fixture) {
-      await assertFixtureLookup(legacy)
+      await checkFixtureViews(legacy, fixtureRecord)
     } else {
       const { structuredContent } = await callTool(legacy, 'get_record', {
         type: 'item',
@@ -189,7 +183,9 @@ try {
   }
 
   const network = offline ? ' with network access denied' : ''
-  const checks = values.fixture ? 'a fixture lookup' : 'tool discovery, gameplay, and Lua lookups'
+  const checks = values.fixture
+    ? 'all seven tools on a fixture'
+    : 'tool discovery, gameplay, and Lua lookups'
   process.stdout.write(
     `Packed CLI passed modern and legacy stdio checks and ${checks}${network}.\n`
   )
