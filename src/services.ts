@@ -70,7 +70,7 @@ interface LootEntry extends Evidence {
 
 export const acquisitionMethods = ['loot', 'vendor', 'craft', 'quest'] as const
 type Method = (typeof acquisitionMethods)[number]
-type ItemSourcesArgs = PageArgs & { method?: Method | 'all' }
+type ItemSourcesArgs = PageArgs & { method?: Method | 'all'; includeLocations?: boolean }
 type EvidenceStatus = 'known' | 'unknown' | 'missing-entity'
 
 interface DirectSource {
@@ -570,6 +570,9 @@ export function itemSources(db: DatabaseSync, args: ItemSourcesArgs): ItemSource
             prices.set(costId, price)
           }
           source.price = price
+        }
+        if (args.includeLocations === false) {
+          return source
         }
         const place = spawnId === null ? owner : { type: 'npc-spawn', id: spawnId }
         const key = `${place.type}:${place.id}`

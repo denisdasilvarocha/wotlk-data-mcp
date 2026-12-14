@@ -1,3 +1,4 @@
+import { batch, checkInvalid, discover, read as readPage } from '../scripts/catalog-client.mjs'
 import { checkAgentViews } from './agent-views.mjs'
 import assert from 'node:assert/strict'
 
@@ -89,11 +90,11 @@ const blades = [
 
 const probes = [
   ['craftedPlateLegs', 'search', craftedPlate, checkCraftedPlate],
-  ['bronzeShoppingList', 'get_crafting_materials', { id: '2841', quantity: 15 }, checkBronze],
-  ['hoodTradeIn', 'get_item_sources', { id: '51158', method: 'vendor' }, checkVendorPrice],
+  ['bronzeShoppingList', 'materials', { id: '2841', quantity: 15 }, checkBronze],
+  ['hoodTradeIn', 'sources', { id: '51158', method: 'vendor' }, checkVendorPrice],
   ...blades.map((blade) => [
     `bladeLoot${blade[0]}`,
-    'get_item_sources',
+    'sources',
     { id: blade[0], method: 'loot' },
     (p) => checkBlade(p, blade)
   ]),
@@ -126,17 +127,17 @@ const probes = [
         .toSorted()
         .join(',') === '32837,32838'
   ],
-  ['compact', 'get_record', { ...item, view: 'compact' }, compact],
+  ['compact', 'record', { ...item, view: 'compact' }, compact],
   [
     'full',
-    'get_record',
+    'record',
     { ...item, view: 'full' },
     (p) => p.record.name === name.query && !!p.record.detail && !!p.source.revision
   ],
-  ['location', 'get_record', { ...npc, view: 'full' }, (p) => location(p.record.gameplay)],
+  ['location', 'record', { ...npc, view: 'full' }, (p) => location(p.record.gameplay)],
   [
     'graph',
-    'get_relationships',
+    'links',
     { ...recipe, view: 'summary' },
     (p) =>
       p.relationshipStatus === 'known' &&
@@ -150,7 +151,7 @@ const probes = [
   ],
   [
     'seller',
-    'get_relationships',
+    'links',
     { ...recipe, relation: 'sells', direction: 'incoming' },
     (p) =>
       p.links.some(
@@ -164,7 +165,7 @@ const probes = [
   ],
   [
     'reagent',
-    'get_relationships',
+    'links',
     { type: 'spell', id: '2330', direction: 'outgoing', relation: 'reagent' },
     (p) =>
       p.links.every((l) => l.direction === 'outgoing' && l.detail.count === 1) &&
@@ -175,13 +176,13 @@ const probes = [
   ],
   [
     'unknown',
-    'get_relationships',
+    'links',
     { type: 'title', id: '1', relation: 'title-reward', direction: 'incoming' },
     (p) => p.recordAvailable && !p.links.length && p.relationshipStatus === 'unknown'
   ],
   [
     'boss',
-    'get_item_sources',
+    'sources',
     { id: '50730' },
     (p) =>
       p.status === 'known' &&
@@ -189,13 +190,13 @@ const probes = [
   ],
   [
     'noLoot',
-    'get_item_sources',
+    'sources',
     { id: recipe.id, method: 'loot' },
     (p) => p.item.id === recipe.id && !p.sources.length && p.status === 'unknown'
   ],
   [
     'trainer',
-    'get_trainer_spells',
+    'lessons',
     { id: '5513', query: 'Smelt Silver' },
     (p) =>
       p.status === 'known' &&
@@ -204,27 +205,27 @@ const probes = [
           r.spell.id === '2658' && r.spell.name === 'Smelt Silver' && r.lesson.trainerId === '80'
       )
   ],
-  ['domainCounts', 'get_coverage', { coverage: 'compact' }, counts],
+  ['domainCounts', 'coverage', { coverage: 'compact' }, counts],
   [
     'domainList',
-    'get_coverage',
+    'coverage',
     { coverage: 'full' },
     (p) => p.domains.some((d) => d.type === 'item' && d.status === 'loaded')
   ],
   [
     'typeTypo',
-    'get_coverage',
+    'coverage',
     { types: ['itme'], coverage: 'compact' },
     (p) => p.suggestions.types.itme.includes('item')
   ],
-  ['badId', 'get_record', { type: 'item', id: '0' }, (p) => p.record === null],
+  ['badId', 'record', { type: 'item', id: '0' }, (p) => p.record === null],
   ['badCursor', 'search', { ...name, cursor: '!' }, null],
   ['badFilter', 'search', { ...name, filters: { inventedFilter: 1 } }, null],
-  ['defaultRecord', 'get_record', item, compact],
-  ['defaultCoverage', 'get_coverage', {}, counts],
+  ['compactRecord', 'record', item, compact],
+  ['defaultCoverage', 'coverage', {}, counts],
   [
     'recipe',
-    'get_item_sources',
+    'sources',
     { id: recipe.id, method: 'all' },
     (p) =>
       p.item.name === 'Recipe: Westfall Stew' &&
@@ -234,19 +235,19 @@ const probes = [
   ],
   [
     'vendorOnly',
-    'get_item_sources',
+    'sources',
     { id: recipe.id, method: 'vendor' },
     (p) => p.status === 'known' && p.sources.length === 1 && vendor(p.sources[0])
   ],
   [
     'questOnly',
-    'get_item_sources',
+    'sources',
     { id: recipe.id, method: 'quest' },
     (p) => p.status === 'known' && p.sources.length === 1 && quest(p.sources[0])
   ],
   [
     'craft',
-    'get_item_sources',
+    'sources',
     { id: '118', method: 'craft' },
     (p) =>
       p.status === 'known' &&
@@ -260,7 +261,7 @@ const probes = [
   ],
   [
     'missingItem',
-    'get_item_sources',
+    'sources',
     { id: '0', method: 'all' },
     (p) =>
       p.item.id === '0' &&
@@ -270,7 +271,7 @@ const probes = [
   ],
   [
     'missingTrainer',
-    'get_trainer_spells',
+    'lessons',
     { id: '0' },
     (p) =>
       p.npc.id === '0' &&
@@ -280,19 +281,19 @@ const probes = [
   ],
   [
     'unknownTrainer',
-    'get_trainer_spells',
+    'lessons',
     { id: npc.id },
     (p) => p.npc.id === npc.id && !p.spells.length && p.status === 'unknown'
   ],
   [
     'trainerFilterMiss',
-    'get_trainer_spells',
+    'lessons',
     { id: '5513', query: 'not-a-lesson-12340' },
     (p) => !p.spells.length && p.status === 'unknown'
   ],
   [
     'unavailable',
-    'get_relationships',
+    'links',
     { type: 'quest', id: '11345', direction: 'outgoing', relation: 'guaranteed-reward' },
     (p) =>
       p.relationshipStatus === 'known' &&
@@ -307,7 +308,7 @@ const probes = [
   ],
   ...['starts', 'ends'].map((relation) => [
     relation,
-    'get_relationships',
+    'links',
     { type: 'quest', id: '38', relation, direction: 'incoming' },
     (p) =>
       p.links.some(
@@ -315,69 +316,6 @@ const probes = [
       )
   ])
 ]
-
-async function discover(client) {
-  const { tools } = await client.listTools()
-  const schema = Object.fromEntries(tools.map((t) => [t.name, t.inputSchema.properties]))
-  assert.deepEqual(Object.keys(schema).toSorted(), [
-    'get_coverage',
-    'get_crafting_materials',
-    'get_item_sources',
-    'get_record',
-    'get_relationships',
-    'get_trainer_spells',
-    'search'
-  ])
-  assert.deepEqual(schema.search.match.enum.toSorted(), ['contains', 'exact', 'prefix'])
-  assert.equal(schema.search.filters.properties.spellRank.type, 'integer')
-  assert.equal(schema.search.filters.properties.inventoryType.type, 'integer')
-  assert.deepEqual(schema.search.filters.properties.acquisitionMethod.enum.toSorted(), [
-    'craft',
-    'loot',
-    'quest',
-    'vendor'
-  ])
-  assert.equal(schema.get_crafting_materials.id.type, 'string')
-  assert.equal(schema.get_crafting_materials.quantity.type, 'integer')
-  assert.deepEqual(schema.get_trainer_spells.view.enum.toSorted(), ['detail', 'list'])
-  assert.deepEqual(schema.get_crafting_materials.view.enum.toSorted(), ['detail', 'shopping'])
-  assert.deepEqual(schema.get_record.view.enum.toSorted(), ['compact', 'facts', 'full'])
-  assert.deepEqual(schema.get_relationships.view.enum.toSorted(), ['detail', 'list', 'summary'])
-  assert.deepEqual(schema.get_relationships.direction.enum.toSorted(), [
-    'both',
-    'incoming',
-    'outgoing'
-  ])
-  assert.deepEqual(schema.get_coverage.coverage.enum.toSorted(), ['compact', 'full'])
-  assert.equal(schema.get_coverage.includeSources.type, 'boolean')
-  assert.deepEqual(schema.get_item_sources.method.enum.toSorted(), [
-    'all',
-    'craft',
-    'loot',
-    'overview',
-    'quest',
-    'vendor'
-  ])
-  for (const tool of [
-    'search',
-    'get_coverage',
-    'get_relationships',
-    'get_item_sources',
-    'get_trainer_spells'
-  ]) {
-    assert.equal(schema[tool].limit.type, 'integer', tool)
-    assert.equal(schema[tool].cursor.type, 'string', tool)
-  }
-}
-
-async function readPage(client, tool, args) {
-  const result = await client.callTool({ name: tool, arguments: args })
-  if (result.isError) {
-    assert.fail(`${tool}: ${JSON.stringify(result.content)}`)
-  }
-  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
-  return result.structuredContent
-}
 
 async function checkPages(client, tool, args, field) {
   const expected = await readPage(client, tool, { ...args, limit: 2 })
@@ -448,7 +386,7 @@ function checkBronze(plan) {
 }
 
 async function checkMaterialGaps(client) {
-  const tool = 'get_crafting_materials'
+  const tool = 'materials'
   const alternate = await readPage(client, tool, { id: '36860' })
   assert.equal(alternate.status, 'incomplete')
   const choice = alternate.issues.find(
@@ -503,7 +441,7 @@ function checkBlade(p, [id, object, spawn, mask, mode, dbcId, row, lootTable, po
 }
 
 async function checkTransportChest(client) {
-  const transport = await readPage(client, 'get_item_sources', { id: '50345', method: 'loot' })
+  const transport = await readPage(client, 'sources', { id: '50345', method: 'loot' })
   const spawns = transport.sources.flatMap((s) => s.objectSpawns.spawns)
   assert.deepEqual(spawns.map((s) => s.mapId).toSorted(), ['672', '673'])
   for (const s of spawns) {
@@ -542,21 +480,18 @@ export async function evaluateCatalog(client) {
   await checkTransportChest(client)
   await Promise.all(
     [
-      ['get_record', item, { view: 'compact' }],
-      ['get_coverage', {}, { coverage: 'compact' }],
-      ['get_item_sources', { id: recipe.id }, { method: 'loot' }]
-    ].map(async ([tool, args, defaults]) => {
-      const [implicit, explicit] = await Promise.all([
-        readPage(client, tool, args),
-        readPage(client, tool, { ...args, ...defaults })
-      ])
-      assert.deepEqual(implicit, explicit, tool)
+      [{ op: 'record', ...item }, { view: 'brief' }],
+      [{ op: 'coverage' }, { coverage: 'compact' }],
+      [{ op: 'sources', id: recipe.id, view: 'detail' }, { method: 'loot' }]
+    ].map(async ([request, defaults]) => {
+      const [implicit, explicit] = await batch(client, [request, { ...request, ...defaults }])
+      assert.deepEqual(implicit, explicit, request.op)
     })
   )
-  await checkPages(client, 'get_coverage', { includeSources: true }, 'sources')
+  await checkPages(client, 'coverage', { includeSources: true }, 'sources')
   const stock = await checkPages(
     client,
-    'get_relationships',
+    'links',
     { ...npc, direction: 'outgoing', relation: 'sells' },
     'links'
   )
@@ -580,22 +515,17 @@ export async function evaluateCatalog(client) {
     [recipe.id]
   )
   const [{ id }] = records
-  const sources = await checkPages(client, 'get_item_sources', { id, method: 'all' }, 'sources')
+  const sources = await checkPages(client, 'sources', { id, method: 'all' }, 'sources')
   assert(sources.some(vendor) && sources.some(quest))
-  const loot = await readPage(client, 'get_item_sources', { id, method: 'loot' })
+  const loot = await readPage(client, 'sources', { id, method: 'loot' })
   assert.equal(loot.status, 'unknown')
   assert.deepEqual(loot.sources, [])
   await probes.reduce(async (previous, [label, tool, args, passes]) => {
     await previous
-    const result = await client.callTool({ name: tool, arguments: args })
     if (passes === null) {
-      assert.equal(result.isError, true, label)
+      await checkInvalid(client, tool, args)
     } else {
-      if (result.isError) {
-        assert.fail(JSON.stringify({ label, content: result.content }))
-      }
-      assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent, label)
-      assert(passes(result.structuredContent), label)
+      assert(passes(await readPage(client, tool, args)), label)
     }
   }, Promise.resolve())
 }

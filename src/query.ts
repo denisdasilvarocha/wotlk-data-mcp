@@ -22,6 +22,7 @@ import {
   stringArg,
   textColumn
 } from './query-primitives.ts'
+import { statement } from './statements.ts'
 
 import type { CatalogLink, CatalogRecord, Source } from './catalog-types.ts'
 import type { Row } from './query-primitives.ts'
@@ -373,14 +374,15 @@ function lookupCoverage(
     domains.set(type, { type, status: 'missing' })
   }
 
-  const assignments = db
-    .prepare(`
+  const assignments = statement(
+    db,
+    `
     SELECT ${includeGaps ? 'st.type, s.id, s.input, s.status, s.reason' : 'DISTINCT st.type, s.status'}
     FROM source_types st INNER JOIN sources s ON s.id = st.source
     ${types ? `WHERE st.type IN (${placeholders(types.length)})` : ''}
     ORDER BY ${includeGaps ? 'st.type, s.id' : 'st.type, s.status'}
-  `)
-    .all(...(types ?? []))
+  `
+  ).all(...(types ?? []))
   const loaded = new Set<string>()
   const gaps = new Set<string>()
   for (const row of assignments) {
@@ -419,7 +421,7 @@ function lookupCoverage(
       }
     }
   }
-  const hasRecords = db.prepare('SELECT 1 FROM records WHERE type = ? LIMIT 1')
+  const hasRecords = statement(db, 'SELECT 1 FROM records WHERE type = ? LIMIT 1')
   for (const [type, entry] of domains) {
     if (loaded.has(type) || (types && hasRecords.get(type))) {
       entry.status = gaps.has(type) ? 'partial' : 'loaded'
@@ -620,6 +622,7 @@ interface SearchPredicate {
 }
 
 function searchTiers(
+  db: DatabaseSync,
   query: string,
   match: SearchArgs['match'],
   alias?: RecordKey
@@ -646,9 +649,12 @@ function searchTiers(
   }
 
   const idMatches = `SELECT type, id FROM records WHERE id_key ${hasApostrophe ? 'GLOB' : '='} ?`
+  const hasId = statement(db, idMatches).get(exactKey)
   const exactId = hasApostrophe ? `(type, id) IN (${idMatches})` : 'id_key = ?'
+  const idMatch = hasId ? ` OR ${exactId}` : ''
+  const extraValues = hasId ? [exactKey, ...aliasValues] : aliasValues
   const exclusions = [
-    `(type, id) NOT IN (${idMatches})`,
+    ...(hasId ? [`(type, id) NOT IN (${idMatches})`] : []),
     ...(alias ? ['NOT (type = ? AND id = ?)'] : [])
   ]
   const substring = hasApostrophe
@@ -656,16 +662,16 @@ function searchTiers(
     : { conditions: ['instr(name_key, ?) > 1'], values: [query] }
   return [
     {
-      conditions: [`(${exactName} OR ${exactId}${aliasMatch})`],
-      values: [exactKey, exactKey, ...aliasValues]
+      conditions: [`(${exactName}${idMatch}${aliasMatch})`],
+      values: [exactKey, ...extraValues]
     },
     {
       conditions: ['name_key GLOB ?', `NOT (${exactName})`, ...exclusions],
-      values: [prefix, exactKey, exactKey, ...aliasValues]
+      values: [prefix, exactKey, ...extraValues]
     },
     {
       conditions: [...substring.conditions, ...exclusions],
-      values: [...substring.values, exactKey, ...aliasValues],
+      values: [...substring.values, ...extraValues],
       substring: true
     }
   ]
@@ -699,19 +705,16 @@ function suggestRecords(
   }
   const leadingType = types?.length === 1 ? types : []
   const typeConstraint = leadingType.length ? 'type = ? AND' : ''
-  const where = filters.conditions.length ? `WHERE ${filters.conditions.join(' AND ')}` : ''
+  const where = ['type = ?', 'id = ?', ...filters.conditions].join(' AND ')
+  const findName = db.prepare(`SELECT name FROM records r WHERE ${where}`)
   const statements = [
     ['<', 'name_key DESC, type DESC, id DESC'],
     ['>=', searchOrder]
   ].map(([comparison, order]) =>
     db.prepare(`
-      WITH candidates AS MATERIALIZED (
-        SELECT ${searchOrder} FROM records
-        WHERE ${typeConstraint} name_key GLOB ? AND name_key ${comparison} ?
-        ORDER BY ${order} LIMIT 32
-      )
-      SELECT r.type, r.id, r.name, c.name_key FROM candidates c JOIN records r USING (type, id)
-      ${where}
+      SELECT ${searchOrder} FROM records
+      WHERE ${typeConstraint} name_key GLOB ? AND name_key ${comparison} ?
+      ORDER BY ${order} LIMIT 32
     `)
   )
   const [first, second, third] = query
@@ -725,8 +728,8 @@ function suggestRecords(
   const candidates = new Map<string, SuggestedRecord & { distance: number }>()
   for (const pivot of pivots) {
     const prefix = `${pivot.slice(0, 2)}*`
-    for (const statement of statements) {
-      for (const row of statement.all(...leadingType, prefix, pivot, ...filters.values)) {
+    for (const candidatesQuery of statements) {
+      for (const row of candidatesQuery.all(...leadingType, prefix, pivot)) {
         const key = normalizeApostrophes(textColumn(row, 'name_key'))
         if (Math.abs(key.length - query.length) > maxDistance) {
           continue
@@ -737,10 +740,14 @@ function suggestRecords(
         }
         const type = textColumn(row, 'type')
         const id = textColumn(row, 'id')
+        const match = findName.get(type, id, ...filters.values)
+        if (!match) {
+          continue
+        }
         candidates.set(JSON.stringify([type, id]), {
           type,
           id,
-          name: textColumn(row, 'name'),
+          name: textColumn(match, 'name'),
           distance
         })
       }
@@ -823,7 +830,12 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
     values.push(...types)
   }
   const alias = recordAliases.get(query)
-  const tiers = searchTiers(query, match, alias && types?.includes(alias.type) ? alias : undefined)
+  const tiers = searchTiers(
+    db,
+    query,
+    match,
+    alias && types?.includes(alias.type) ? alias : undefined
+  )
   const method = args.filters?.acquisitionMethod
   const includeEvidence = args.filters?.spellRank !== undefined || method === 'craft'
   const cursor = args.cursor === undefined ? undefined : decodeCursor(args.cursor, scope, 2)
@@ -851,16 +863,18 @@ export function search(db: DatabaseSync, args: SearchArgs = {}): SearchResult {
     if (candidate) {
       tierValues.unshift(candidate)
     }
-    const rows = db
-      .prepare(`
+    const rows = statement(
+      db,
+      `
       WITH page AS MATERIALIZED (
-        SELECT ${searchOrder} FROM ${from} ${where} ORDER BY ${searchOrder} LIMIT ?
+        SELECT ${searchOrder} FROM ${from} ${where}
+        ORDER BY ${candidate ? 'c.rowid' : searchOrder} LIMIT ?
       )
       SELECT r.type, r.id, r.name, r.summary, ${offsetNote}${includeEvidence ? ', r.source, r.locator' : ''}
       FROM page p JOIN records r ON (r.type, r.id) = (p.type, p.id)
       ORDER BY p.name_key, p.type, p.id
-    `)
-      .all(...tierValues, limit + 1 - page.length)
+    `
+    ).all(...tierValues, limit + 1 - page.length)
     page.push(...rows)
     if (page.length > limit) {
       break
@@ -908,12 +922,11 @@ export function detail(db: DatabaseSync, args: DetailArgs): DetailResult | Compa
   const id = stringArg(args.id, 'id', 1024)
   const view = args.view ?? 'compact'
   if (view === 'compact') {
-    const row = db
-      .prepare(
-        `SELECT r.type, r.id, r.name, r.summary, r.source, r.locator, ${offsetNote}
+    const row = statement(
+      db,
+      `SELECT r.type, r.id, r.name, r.summary, r.source, r.locator, ${offsetNote}
         FROM records r WHERE r.type = ? AND r.id = ?`
-      )
-      .get(type, id)
+    ).get(type, id)
     return {
       record: row ? compactRecord(row) : null,
       ...lookupCoverage(db, { types: [type], coverage: args.coverage })
@@ -1143,7 +1156,11 @@ export function relationships(
     SELECT l.*, ${isOutgoing} AS outgoing, r.type, r.id, r.name, r.summary, ${offsetNote},
       coalesce(CASE WHEN l.relation = 'sells' THEN json_extract(l.detail, '$.locator') END,
         origin.locator) AS locator
-    FROM (${matchedRows}) l
+    FROM (
+      SELECT * FROM (${matchedRows})
+      WHERE (link_id, sale_key) >= ($linkId, $saleKey)
+      ORDER BY link_id, sale_key LIMIT $limit
+    ) l
     LEFT JOIN records r ON (
       r.type = CASE WHEN ${isOutgoing} THEN l.to_type ELSE l.from_type END AND
       r.id = CASE WHEN ${isOutgoing} THEN l.to_id ELSE l.from_id END
@@ -1154,8 +1171,7 @@ export function relationships(
     )
       AND l.from_type = 'spell' AND (origin.type, origin.id) = (l.from_type, l.from_id)
       AND origin.source = l.source
-    WHERE (l.link_id, l.sale_key) >= ($linkId, $saleKey)
-    ORDER BY l.link_id, l.sale_key LIMIT $limit
+    ORDER BY l.link_id, l.sale_key
   `)
     .all({ ...bindings, ...anchor, $limit: limit + (position === undefined ? 1 : 2) })
   if (position !== undefined) {

@@ -34,6 +34,8 @@ test('keeps inherited sales between a direct sale and a later outgoing link', ()
   using db = new DatabaseSync(':memory:')
   const writer = createWriter(db)
   const seller = { fromType: 'npc', source: 'fixture' }
+  writer.record({ type: 'npc', id: '2', name: 'Vendor', source: 'fixture', locator: '2' })
+  writer.record({ type: 'spell', id: '9', name: 'Heal', source: 'fixture', locator: '9' })
   writer.link({ ...seller, fromId: '1', relation: 'sells', toType: 'item', toId: '7' })
   writer.link({ ...seller, fromId: '2', relation: 'shares-stock-with', toType: 'npc', toId: '1' })
   writer.link({
@@ -49,8 +51,12 @@ test('keeps inherited sales between a direct sale and a later outgoing link', ()
   const direct = relationships(db, args)
   const inherited = relationships(db, { ...args, cursor: direct.nextCursor })
   const outgoing = relationships(db, { ...args, cursor: inherited.nextCursor })
-  expect(direct.links).toMatchObject([{ direction: 'incoming', fromId: '1' }])
-  expect(inherited.links).toMatchObject([{ direction: 'incoming', fromId: '2' }])
-  expect(outgoing.links).toMatchObject([{ direction: 'outgoing', toId: '9' }])
+  expect(direct.links).toMatchObject([{ direction: 'incoming', fromId: '1', record: null }])
+  expect(inherited.links).toMatchObject([
+    { direction: 'incoming', fromId: '2', record: { name: 'Vendor' } }
+  ])
+  expect(outgoing.links).toMatchObject([
+    { direction: 'outgoing', toId: '9', record: { name: 'Heal' } }
+  ])
   expect(outgoing.nextCursor).toBeUndefined()
 })

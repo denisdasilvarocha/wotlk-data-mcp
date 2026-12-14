@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import manifest from '../data/manifest.json' with { type: 'json' }
 import { existsSync } from 'node:fs'
+import { enableCompileCache } from 'node:module'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -55,6 +56,7 @@ async function main(): Promise<void> {
     return
   }
   const { values } = parseArgs({ args, options: { db: { type: 'string' } } })
+  enableCompileCache()
   const { serve } = await import('./server.ts')
   serve(
     values.db ??

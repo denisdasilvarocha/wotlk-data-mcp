@@ -4,9 +4,11 @@ This TypeScript CLI serves a read-only World of Warcraft 3.3.5a (build 12340) SQ
 
 ## Project Structure
 
-- `src/index.ts` handles CLI arguments and database selection. `src/server.ts` registers and validates MCP tools.
+- `src/index.ts` handles CLI arguments and database selection. `src/server.ts` registers the batched `lookup` tool and caches results.
+- `src/lookup/schema.ts` defines request schemas. `src/lookup/execute.ts` validates each operation and dispatches it to the catalog queries or `src/agent-views/` for response shaping.
 - `src/query.ts` handles catalog queries, `src/storage.ts` owns the schema, and `src/import.ts` coordinates the world SQL, client DBC, Lua, and offset importers. Preserve source IDs and locators so users can trace results.
 - `tests/` contains Vitest suites and standalone smoke scripts. `data/` holds the catalog manifest and compressed snapshot parts. `scripts/` contains catalog utilities. `docs/offsets/` documents client offsets.
+- `scripts/benchmark/` measures stdio latency, throughput, memory and tokens, prints query plans and compares detailed responses with the previous CLI. See [benchmark instructions](docs/performance.md).
 
 ## Build and Development
 
@@ -22,6 +24,10 @@ vp test                                        # Run the test suite
 ```
 
 After building, run `node scripts/restore-catalog.mjs` to verify the archived parts and reconstruct `dist/catalog.sqlite`. The `import` command replaces the entire snapshot, so supply every input you want to retain.
+
+Run `vp run benchmark` with the restored catalog, `ps` and `uv` available.
+
+The snapshot records checksums of the [offset files used for the import](https://github.com/denisdasilvarocha/wotlk-data-mcp/tree/d8f08c18dddb0478bd28a7ff36d67a95e894be7e/docs/offsets). Later prose edits can change file hashes without changing catalog records.
 
 ## Style and Testing
 

@@ -1,35 +1,35 @@
-import { callTool } from '../scripts/verify-catalog.mjs'
+import { batch, checkInvalid, read } from '../scripts/catalog-client.mjs'
 import assert from 'node:assert/strict'
-
-async function read(client, tool, args) {
-  const { content, structuredContent } = await callTool(client, tool, args)
-  assert.deepEqual(JSON.parse(content[0].text), structuredContent, tool)
-  return structuredContent
-}
 
 export async function checkFixtureViews(client, fixture) {
   const { type, id, name } = fixture
-  const record = await read(client, 'get_record', { type, id })
+  const [brief, results] = await batch(client, [
+    { op: 'record', type, id },
+    { op: 'search', types: [type], query: name, match: 'exact' }
+  ])
+  assert.equal(brief.record.id, id)
+  assert.equal(results.records[0].id, id)
+  const record = await read(client, 'record', { type, id })
   assert.deepEqual(record.record, fixture)
-  const facts = await read(client, 'get_record', { type, id, view: 'facts' })
+  const facts = await read(client, 'record', { type, id, view: 'facts' })
   assert.deepEqual(facts.record, fixture)
   const matches = await read(client, 'search', { types: [type], query: name, match: 'exact' })
   assert.deepEqual(matches.records, [{ type, id, name }])
-  const coverage = await read(client, 'get_coverage', { types: [type] })
+  const coverage = await read(client, 'coverage', { types: [type] })
   assert.equal(coverage.status, 'loaded')
-  const links = await read(client, 'get_relationships', { type, id, view: 'list' })
+  const links = await read(client, 'links', { type, id, view: 'list' })
   assert.equal(links.relationshipStatus, 'unknown')
-  const lessons = await read(client, 'get_trainer_spells', { id, view: 'list' })
+  const lessons = await read(client, 'lessons', { id, view: 'list' })
   assert.equal(lessons.status, 'missing-entity')
-  const shopping = await read(client, 'get_crafting_materials', { id, view: 'shopping' })
+  const shopping = await read(client, 'materials', { id, view: 'shopping' })
   assert.equal(shopping.status, 'unknown')
   await checkOverview(client, id)
 }
 
 async function checkFacts(client) {
   const spell = { type: 'spell', id: '133' }
-  const facts = await read(client, 'get_record', { ...spell, view: 'facts' })
-  const full = await read(client, 'get_record', { ...spell, view: 'full' })
+  const facts = await read(client, 'record', { ...spell, view: 'facts' })
+  const full = await read(client, 'record', { ...spell, view: 'full' })
   assert.equal(facts.record.source, 'dbc:Spell.dbc')
   assert.equal(facts.record.locator, full.record.locator)
   assert.deepEqual(facts.record.gameplay, full.record.gameplay)
@@ -37,7 +37,7 @@ async function checkFacts(client) {
   assert(JSON.stringify(facts).length < JSON.stringify(full).length / 2)
   assert(!('detail' in facts.record || 'source' in facts))
   const lua = { type: 'lua-function', id: 'GetItemInfo', view: 'facts' }
-  const { record } = await read(client, 'get_record', lua)
+  const { record } = await read(client, 'record', lua)
   assert.equal(record.source, 'milkyway-lua-functions')
   assert(record.locator)
   assert.match(record.api.signature, /GetItemInfo\(itemID\)/)
@@ -73,7 +73,7 @@ async function checkList(client, tool, args, field) {
 }
 
 async function checkShopping(client) {
-  const tool = 'get_crafting_materials'
+  const tool = 'materials'
   const args = { id: '2841', quantity: 15 }
   const plan = await read(client, tool, args)
   const shopping = await read(client, tool, { ...args, view: 'shopping' })
@@ -91,7 +91,7 @@ async function checkShopping(client) {
 }
 
 async function checkOverview(client, id) {
-  const tool = 'get_item_sources'
+  const tool = 'sources'
   const { item, methods } = await read(client, tool, { id, method: 'overview' })
   const names = ['craft', 'loot', 'quest', 'vendor']
   assert.deepEqual(methods.map((row) => row.method).toSorted(), names)
@@ -123,17 +123,31 @@ async function checkOverview(client, id) {
 }
 
 export async function checkAgentViews(client) {
+  const [fireball, lua] = await batch(client, [
+    {
+      op: 'search',
+      types: ['spell'],
+      query: 'Fireball',
+      match: 'exact',
+      filters: { spellRank: 1 },
+      fields: ['id', 'rank', 'effects']
+    },
+    { op: 'record', type: 'lua-function', id: 'GetSpellInfo', fields: ['signature'] }
+  ])
+  assert.deepEqual(fireball.records, [
+    { id: '133', rank: 'Rank 1', effects: ['school damage', 'apply aura (periodic damage)'] }
+  ])
+  assert.match(lua.record.signature, /GetSpellInfo\(id\)/)
   await checkFacts(client)
   const stock = { type: 'npc', id: '340', direction: 'outgoing', relation: 'sells' }
-  await checkList(client, 'get_relationships', stock, 'links')
-  await checkList(client, 'get_trainer_spells', { id: '5513' }, 'spells')
+  await checkList(client, 'links', stock, 'links')
+  await checkList(client, 'lessons', { id: '5513' }, 'spells')
   await checkShopping(client)
   await Promise.all(['118', '728', '0'].map((id) => checkOverview(client, id)))
   await Promise.all(
     [{ limit: 1 }, { cursor: 'invalid' }].map(async (page) => {
       const args = { id: '728', method: 'overview', ...page }
-      const result = await client.callTool({ name: 'get_item_sources', arguments: args })
-      assert.equal(result.isError, true)
+      await checkInvalid(client, 'sources', args)
     })
   )
 }

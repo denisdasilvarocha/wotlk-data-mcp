@@ -81,7 +81,6 @@ export function buildSearchIndex(db: DatabaseSync): void {
   if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'record_name_search'").get()) {
     return
   }
-  // Keep the search keys, but store only trigram postings for the normalized name.
   db.exec(`
     CREATE VIRTUAL TABLE record_name_search USING fts5(
       name, record_type UNINDEXED, record_id UNINDEXED,
@@ -89,7 +88,7 @@ export function buildSearchIndex(db: DatabaseSync): void {
       content = '', contentless_unindexed = 1
     );
     INSERT INTO record_name_search (rowid, name, record_type, record_id)
-      SELECT row_number() OVER (),
+      SELECT row_number() OVER (ORDER BY name_key, type, id),
         replace(replace(name_key, char(8216), ''''), char(8217), ''''), type, id
       FROM records INDEXED BY records_by_name;
   `)

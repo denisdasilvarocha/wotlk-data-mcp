@@ -12,7 +12,7 @@ Look up items, quests, spells, world locations, client offsets and Lua APIs in a
 
 ## What data is included?
 
-The [bundled snapshot](data/manifest.json) contains **1,996,325 records across 345 record types** and **3,201,826 relationships**. It combines TrinityCore's TDB335.26091 world data, English (`enGB`) client DBC tables, MilkyWay Lua API documentation, and Windows x86 client references.
+The [snapshot in this checkout](data/manifest.json) contains **1,996,325 records across 345 record types** and **3,201,826 relationships**. It combines TrinityCore's TDB335.26091 world data, English (`enGB`) client DBC tables, MilkyWay Lua API documentation, and Windows x86 client references.
 
 - **Items and equipment:** Item stats and requirements, item sets, gems, enchants, random suffixes, currencies, and vendor costs in money, currencies, or trade-in items.
 - **Loot and acquisition:** Creature and chest drops, boss and difficulty variants, fishing, pickpocketing, skinning, prospecting, and milling. Also links items to vendors, quest rewards, and crafting recipes.
@@ -31,7 +31,7 @@ The [bundled snapshot](data/manifest.json) contains **1,996,325 records across 3
 
 Use **Node.js 24.12.0 or later**. Your MCP client must be able to find `node` and `npx` on its `PATH`.
 
-The server is available on npm as [`wotlk-data-mcp`](https://www.npmjs.com/package/wotlk-data-mcp).
+The client setups below run the published [npm package](https://www.npmjs.com/package/wotlk-data-mcp). **The v0.2.0 release** has seven separate tools and its [own snapshot](https://github.com/denisdasilvarocha/wotlk-data-mcp/blob/v0.2.0/data/manifest.json). For batched `lookup` and `repair`, [run this checkout](#run-from-a-checkout).
 
 No global installation is needed. The npm package does not bundle the SQLite catalog: the first lookup downloads the matching compressed snapshot from [GitHub Releases](https://github.com/denisdasilvarocha/wotlk-data-mcp/releases), verifies it, and caches about **3 GB** locally. Later catalog queries run offline. To skip the database download, [use an existing snapshot](#use-a-local-snapshot).
 
@@ -49,9 +49,9 @@ claude mcp add --scope user --transport stdio wotlk -- npx -y wotlk-data-mcp
 codex mcp add wotlk -- npx -y wotlk-data-mcp
 ```
 
-### Cursor
+### Cursor and Grok Build
 
-Merge the [generic JSON](#generic-mcpservers-json) into `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (current project). Cursor's CLI reads the same configuration; use `agent mcp list` to check it. Cursor documents file-based setup for custom servers rather than an `mcp add` command.
+For the [editor](https://docs.grok.com/build/agents-window/mcp), merge the [generic JSON](#generic-mcpservers-json) into `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (current project). Alternatively, in the [Grok Build terminal](https://docs.grok.com/build/features/mcp-servers), run `grok mcp add wotlk -- npx -y wotlk-data-mcp` and verify with `grok mcp list`.
 
 ### Hermes Agent
 
@@ -122,34 +122,54 @@ Use the wotlk MCP server to look up item 49623. Give me its name, item level, an
 
 The catalog identifies **Shadowmourne**, item level **284**, from `tdb:item_template`. The first call may take longer while the catalog downloads. If the client times out during that download, increase its MCP tool timeout or use a local snapshot.
 
-For names rather than IDs, ask for an exact match and specify the record type. When a name is shared, check rank, faction, or difficulty before choosing a result.
+### Batched lookup
 
-### Smaller tool responses
+**Breaking change in this checkout.** After switching from v0.2.0, refresh tool discovery and replace the seven previous tool names with `lookup`. Pass 1–20 operations in `requests`. Read `results` in request order. An invalid operation fails the batch.
 
-| Goal | Tool | Arguments |
+For Fireball rank 1 and the Lua function that accepts its spell ID, send one call.
+
+```json
+{
+  "requests": [
+    {
+      "op": "search",
+      "types": ["spell"],
+      "query": "Fireball",
+      "match": "exact",
+      "filters": { "spellRank": 1 },
+      "fields": ["id", "name", "rank", "effects", "source", "locator"]
+    },
+    { "op": "record", "type": "lua-function", "id": "GetSpellInfo" }
+  ]
+}
+```
+
+The results include spell `133`, its damage and periodic aura effects, and the documented `GetSpellInfo(id)` signature. To look up multiple IDs, include one `record` request per ID.
+
+| Previous tool | Example entry in `requests` | Optional views in this checkout |
 | --- | --- | --- |
-| Find an item by name | `search` | `{"types":["item"],"query":"Shadowmourne","match":"exact"}` |
-| Get gameplay facts or a Lua signature | `get_record` | `{"type":"spell","id":"133","view":"facts"}` |
-| List stock with source references | `get_relationships` | `{"type":"npc","id":"340","relation":"sells","direction":"outgoing","view":"list"}` |
-| Check acquisition methods | `get_item_sources` | `{"id":"2589","method":"overview"}` |
-| Get one seller with price and location | `get_item_sources` | `{"id":"2589","method":"vendor","limit":1}` |
-| List trainer spells by name and rank | `get_trainer_spells` | `{"id":"5513","view":"list","query":"Smelt"}` |
-| Get shopping totals and blockers | `get_crafting_materials` | `{"id":"2841","quantity":15,"view":"shopping"}` |
-| Check one domain | `get_coverage` | `{"types":["item"]}` |
+| `search` | `{"op":"search","types":["item"],"query":"Shadowmourne","match":"exact"}` | `view:"detail"` |
+| `get_record` | `{"op":"record","type":"item","id":"49623","fields":["name","itemLevel"]}` | `view:"compact"`, `"facts"` or `"full"` |
+| `get_relationships` | `{"op":"links","type":"npc","id":"340","direction":"outgoing","relation":"sells"}` | `view:"detail"`, `"list"` or `"summary"` |
+| `get_item_sources` | `{"op":"sources","id":"728","method":"vendor","limit":1}` | `view:"detail"` |
+| `get_trainer_spells` | `{"op":"lessons","id":"5513","query":"Smelt"}` | `view:"detail"` or `"list"` |
+| `get_crafting_materials` | `{"op":"materials","id":"2841","quantity":15}` | `view:"detail"` or `"shopping"` |
+| `get_coverage` | `{"op":"coverage","types":["item"]}` | `coverage:"compact"` or `"full"` |
 
-Use `overview` without `limit` or `cursor`. It returns one example per known method. If `more` is true, request that method to page from the beginning. An unknown result means the catalog lacks evidence. Method `all` pages through loot before vendors, crafting and quests.
-
-Use relationship `summary` for counts, `detail` for link quantities or lesson requirements, and record `full` for raw fields and complete Lua documentation. For paged results, pass `nextCursor` as `cursor` with the same filters.
+- Brief results are the default. Use `fields` only with brief `search` and `record` operations. Select up to 32 keys, including flattened summary fields. Missing values are omitted. Offset warnings remain visible. Use record `facts` for gameplay or Lua documentation and `full` for raw values.
+- Search defaults to substring matching. Use `exact` or `prefix` when possible. Check `suggestions` on misses. A single spell match includes available effects by default. Include `effects` in `fields` for lists or projections.
+- Pages default to 10 rows. Set `limit` to 20 for the old page size or up to 100. Pass each `nextCursor` as `cursor` with unchanged filters.
+- Sources default to loot. Use `method:"overview"` without paging for one example per method, or `view:"detail"` for seller locations and extended costs. Unknown means the catalog lacks evidence.
 
 ### Cache verification
 
-If you suspect corruption in the downloaded catalog, close connected clients and run:
+To check the managed download for [this build](#run-from-a-checkout), close connected clients and run the following from the repository root. The npm v0.2.0 CLI has no `repair` command.
 
 ```sh
-npx -y wotlk-data-mcp repair
+node dist/index.mjs repair
 ```
 
-This checks the managed cache against the packaged checksum and downloads a replacement only if needed. It does not change databases selected with `--db` or `WOTLK_DATA_DB`.
+This verifies the managed cache against the build's checksum and downloads a replacement if needed. For `dist/catalog.sqlite`, rerun `node scripts/restore-catalog.mjs`. Repair leaves local databases selected with `--db` or `WOTLK_DATA_DB` untouched.
 
 ### Use a local snapshot
 
@@ -175,3 +195,5 @@ node scripts/restore-catalog.mjs
 ```
 
 In your MCP client, use `node` as the command and pass the absolute path to `dist/index.mjs`, then `--db` and the absolute path to `dist/catalog.sqlite`.
+
+Run `vp run benchmark` after restoring the catalog. See [measurements and query plans](docs/performance.md) for prerequisites, comparison commands and results.
