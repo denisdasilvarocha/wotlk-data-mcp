@@ -35,7 +35,6 @@ const schema = `
     type TEXT NOT NULL,
     PRIMARY KEY (source, type)
   ) WITHOUT ROWID, STRICT;
-  CREATE INDEX IF NOT EXISTS sources_by_type ON source_types (type, source);
 
   CREATE TABLE IF NOT EXISTS records (
     type TEXT NOT NULL,
@@ -54,14 +53,6 @@ const schema = `
     subsystem TEXT,
     PRIMARY KEY (type, id)
   ) WITHOUT ROWID, STRICT;
-  CREATE INDEX IF NOT EXISTS records_by_name ON records (name_key, type, id);
-  CREATE INDEX IF NOT EXISTS records_by_type_name ON records (type, name_key, id);
-  CREATE INDEX IF NOT EXISTS records_by_source_key ON records (id_key, type);
-  CREATE INDEX IF NOT EXISTS records_by_item_filters
-    ON records (quality, armor_subclass, required_level, item_level) WHERE type = 'item';
-  CREATE INDEX IF NOT EXISTS records_by_item_level
-    ON records (quality, armor_subclass, item_level) WHERE type = 'item';
-  CREATE INDEX IF NOT EXISTS records_by_subsystem ON records (subsystem) WHERE type = 'offset';
 
   CREATE TABLE IF NOT EXISTS links (
     link_id INTEGER PRIMARY KEY,
@@ -73,11 +64,24 @@ const schema = `
     source TEXT NOT NULL,
     detail TEXT
   ) STRICT;
+`
+
+const indexes = `
+  CREATE INDEX IF NOT EXISTS sources_by_type ON source_types (type, source);
+  CREATE INDEX IF NOT EXISTS records_by_name ON records (name_key, type, id);
+  CREATE INDEX IF NOT EXISTS records_by_type_name ON records (type, name_key, id);
+  CREATE INDEX IF NOT EXISTS records_by_source_key ON records (id_key, type);
+  CREATE INDEX IF NOT EXISTS records_by_item_filters
+    ON records (quality, armor_subclass, required_level, item_level) WHERE type = 'item';
+  CREATE INDEX IF NOT EXISTS records_by_item_level
+    ON records (quality, armor_subclass, item_level) WHERE type = 'item';
+  CREATE INDEX IF NOT EXISTS records_by_subsystem ON records (subsystem) WHERE type = 'offset';
   CREATE INDEX IF NOT EXISTS links_from ON links (from_type, from_id, link_id);
   CREATE INDEX IF NOT EXISTS links_to ON links (to_type, to_id, link_id);
 `
 
 export function buildSearchIndex(db: DatabaseSync): void {
+  db.exec(indexes)
   if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'record_name_search'").get()) {
     return
   }
@@ -102,8 +106,11 @@ function filterNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) ? value : null
 }
 
-export function createWriter(db: DatabaseSync): CatalogWriter {
+export function createWriter(db: DatabaseSync, { deferIndexes = false } = {}): CatalogWriter {
   db.exec(schema)
+  if (!deferIndexes) {
+    db.exec(indexes)
+  }
   const insertRecord = db.prepare(`
     INSERT INTO records (
       type, id, id_key, name, name_key, source, locator, summary, detail,

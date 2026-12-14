@@ -1,4 +1,6 @@
+import { optionalText } from './shared/values.ts'
 import { effects, positiveId } from './spell-effects.ts'
+import { statement } from './statements.ts'
 
 import type { CatalogRecord } from './catalog-types.ts'
 import type { SpellEffect } from './spell-effects.ts'
@@ -22,13 +24,16 @@ type Duration =
       comboPointSeconds?: { points: number; seconds: number }[]
     } & DurationSource)
 
-interface SpellReference {
+interface References {
+  effectTriggerSlots: number[]
+  tooltipDuration: boolean
+}
+
+interface SpellReference extends References {
   spellId: string
   name?: string
   source?: string
   locator?: string
-  effectTriggerSlots: number[]
-  tooltipDuration: boolean
   duration: Duration
 }
 
@@ -45,9 +50,19 @@ interface SpellFacts {
 const maxDurationReferences = 12
 const requiresComboPoints = 0x00500000
 
+const durationQuery = `SELECT source, locator,
+    json_extract(detail, '$.Duration') AS base,
+    json_extract(detail, '$.MaxDuration') AS maximum,
+    json_extract(detail, '$.DurationPerLevel') AS perLevel
+  FROM records WHERE type = 'spell-duration' AND id = ?`
+const referenceQuery = `SELECT name, source, locator,
+    json_extract(detail, '$.DurationIndex') AS durationIndex,
+    json_extract(detail, '$.AttributesEx') AS attributesEx
+  FROM records WHERE type = 'spell' AND id = ?`
+
 function rank(fields: Record<string, unknown> | undefined): string | undefined {
-  const value = fields?.NameSubtext_lang
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+  const value = optionalText(fields?.NameSubtext_lang)?.trim()
+  return value === '' ? undefined : value
 }
 
 function dbcDuration(db: DatabaseSync, index: unknown, attributesEx: unknown): Duration {
@@ -58,16 +73,7 @@ function dbcDuration(db: DatabaseSync, index: unknown, attributesEx: unknown): D
   if (id === undefined) {
     return { kind: 'unavailable' }
   }
-  const row = db
-    .prepare(`
-    SELECT source, locator,
-      json_extract(detail, '$.Duration') AS base,
-      json_extract(detail, '$.MaxDuration') AS maximum,
-      json_extract(detail, '$.DurationPerLevel') AS perLevel
-    FROM records
-    WHERE type = 'spell-duration' AND id = ?
-  `)
-    .get(String(id))
+  const row = statement(db, durationQuery).get(String(id))
   if (
     typeof row?.base !== 'number' ||
     typeof row.maximum !== 'number' ||
@@ -110,34 +116,48 @@ export function spellFacts(db: DatabaseSync, record: CatalogRecord): SpellFacts 
   }
 
   const spellEffects = effects(record.detail)
-  const effectReferences = new Map<string, number[]>()
+  const references = new Map<string, References>()
+  function reference(id: string): References {
+    const found = references.get(id)
+    if (found) {
+      return found
+    }
+    const value: References = { effectTriggerSlots: [], tooltipDuration: false }
+    references.set(id, value)
+    return value
+  }
   for (const { slot, triggerSpellId } of spellEffects) {
     if (triggerSpellId !== undefined && triggerSpellId !== record.id) {
-      const slots = effectReferences.get(triggerSpellId) ?? []
-      slots.push(slot)
-      effectReferences.set(triggerSpellId, slots)
+      reference(triggerSpellId).effectTriggerSlots.push(slot)
     }
   }
 
-  const tooltipReferences = new Set<string>()
   for (const tooltip of [record.detail.Description_lang, record.detail.AuraDescription_lang]) {
     if (typeof tooltip !== 'string') {
       continue
     }
     for (const [, spellId] of tooltip.matchAll(/\$(?:[*/]\d+;)?([1-9]\d*)d\b/gi)) {
       if (spellId !== record.id) {
-        tooltipReferences.add(spellId)
+        reference(spellId).tooltipDuration = true
       }
     }
   }
 
-  const references = new Set([...effectReferences.keys(), ...tooltipReferences])
-  const lookup = db.prepare(`
-    SELECT name, source, locator, json_extract(detail, '$.DurationIndex') AS durationIndex,
-      json_extract(detail, '$.AttributesEx') AS attributesEx
-    FROM records
-    WHERE type = 'spell' AND id = ?
-  `)
+  const durationReferences: SpellReference[] = []
+  for (const [spellId, evidence] of references) {
+    if (durationReferences.length === maxDurationReferences) {
+      break
+    }
+    const row = statement(db, referenceQuery).get(spellId)
+    durationReferences.push({
+      spellId,
+      name: optionalText(row?.name),
+      source: optionalText(row?.source),
+      locator: optionalText(row?.locator),
+      ...evidence,
+      duration: dbcDuration(db, row?.durationIndex, row?.attributesEx)
+    })
+  }
   return {
     spellId: record.id,
     name: record.name,
@@ -145,19 +165,6 @@ export function spellFacts(db: DatabaseSync, record: CatalogRecord): SpellFacts 
     duration: dbcDuration(db, record.detail.DurationIndex, record.detail.AttributesEx),
     effects: spellEffects,
     durationReferenceCount: references.size,
-    durationReferences: Array.from(references)
-      .slice(0, maxDurationReferences)
-      .map((spellId) => {
-        const row = lookup.get(spellId)
-        return {
-          spellId,
-          name: typeof row?.name === 'string' ? row.name : undefined,
-          source: typeof row?.source === 'string' ? row.source : undefined,
-          locator: typeof row?.locator === 'string' ? row.locator : undefined,
-          effectTriggerSlots: effectReferences.get(spellId) ?? [],
-          tooltipDuration: tooltipReferences.has(spellId),
-          duration: dbcDuration(db, row?.durationIndex, row?.attributesEx)
-        }
-      })
+    durationReferences
   }
 }

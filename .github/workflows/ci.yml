@@ -15,6 +15,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/catalog.sqlite.zst.*
       - uses: voidzero-dev/setup-vp@3496cbd4e491436c9ab28d631857a07692cf5a74
         with:
           node-version: '24'

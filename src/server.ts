@@ -38,13 +38,25 @@ export function createLookup(db: DatabaseSync): Lookup {
       return hit
     }
     try {
-      const result = execute(db, request)
+      const result = readOperation(db, request)
       cache.set(key, result)
       return result
     } catch (error) {
       const message = error instanceof z.ZodError ? z.prettifyError(error) : String(error)
       throw new Error(`requests[${index}] ${request.op}: ${message}`, { cause: error })
     }
+  }
+}
+
+function readOperation(db: DatabaseSync, request: Request): object {
+  if (db.isTransaction) {
+    return execute(db, request)
+  }
+  db.exec('BEGIN')
+  try {
+    return execute(db, request)
+  } finally {
+    db.exec('END')
   }
 }
 
@@ -62,13 +74,15 @@ function createServer(getDb: () => Promise<DatabaseSync>): McpServer {
     'lookup',
     {
       description:
-        'Batch in order. Search by types + query (prefer exact). Record/links need type + id. Sources (default loot) and materials need item id, lessons NPC id. Brief default, detail for evidence, record facts/full for gameplay/raw. Page 10 via nextCursor.',
+        'Batch in order. Prefer typed exact search. Record/links need type + id, sources (loot)/materials item id, lessons NPC id. Brief default. Use compact for links/sources tables, detail for evidence, record facts/full for gameplay/raw. Page 10 via nextCursor.',
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: lookupSchema
     },
     async ({ requests }): Promise<CallToolResult> => {
-      const db = await getDb()
-      lookup ??= createLookup(db)
+      if (!lookup) {
+        const db = await getDb()
+        lookup ??= createLookup(db)
+      }
       const data = { results: requests.map(lookup) }
       return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }] }
     }

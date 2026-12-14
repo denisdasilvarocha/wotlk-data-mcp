@@ -1,3 +1,9 @@
+Bundled CLI dependencies
+========================
+
+The CLI bundles and minifies the MCP server and core, OpenTelemetry API,
+lru-cache and Zod. Their license texts ship in dist/licenses by package name.
+
 WoWDBDefs DBC layout metadata
 =============================
 

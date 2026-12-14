@@ -150,8 +150,8 @@ The results include spell `133`, its damage and periodic aura effects, and the d
 | --- | --- | --- |
 | `search` | `{"op":"search","types":["item"],"query":"Shadowmourne","match":"exact"}` | `view:"detail"` |
 | `get_record` | `{"op":"record","type":"item","id":"49623","fields":["name","itemLevel"]}` | `view:"compact"`, `"facts"` or `"full"` |
-| `get_relationships` | `{"op":"links","type":"npc","id":"340","direction":"outgoing","relation":"sells"}` | `view:"detail"`, `"list"` or `"summary"` |
-| `get_item_sources` | `{"op":"sources","id":"728","method":"vendor","limit":1}` | `view:"detail"` |
+| `get_relationships` | `{"op":"links","type":"npc","id":"340","direction":"outgoing","relation":"sells","view":"compact"}` | `view:"compact"`, `"detail"`, `"list"` or `"summary"` |
+| `get_item_sources` | `{"op":"sources","id":"2589","method":"loot","view":"compact"}` | `view:"compact"` or `"detail"` |
 | `get_trainer_spells` | `{"op":"lessons","id":"5513","query":"Smelt"}` | `view:"detail"` or `"list"` |
 | `get_crafting_materials` | `{"op":"materials","id":"2841","quantity":15}` | `view:"detail"` or `"shopping"` |
 | `get_coverage` | `{"op":"coverage","types":["item"]}` | `coverage:"compact"` or `"full"` |
@@ -159,15 +159,13 @@ The results include spell `133`, its damage and periodic aura effects, and the d
 - Brief results are the default. Use `fields` only with brief `search` and `record` operations. Select up to 32 keys, including flattened summary fields. Missing values are omitted. Offset warnings remain visible. Use record `facts` for gameplay or Lua documentation and `full` for raw values.
 - Search defaults to substring matching. Use `exact` or `prefix` when possible. Check `suggestions` on misses. A single spell match includes available effects by default. Include `effects` in `fields` for lists or projections.
 - Pages default to 10 rows. Set `limit` to 20 for the old page size or up to 100. Pass each `nextCursor` as `cursor` with unchanged filters.
+- Use `view:"compact"` for multi-row `links` and `sources` pages. Each table lists shared values in `common`. Read each entry in `rows` in `columns` order. A null cell means no value. Column sets can change between pages. For a single result, brief is usually smaller.
+- Compact sources flatten the owner into `ownerType`, `ownerId` and `ownerName`. Direct loot uses `pathSource`, `pathLocator` and an optional `questRequired` flag. Multi-step paths retain their ordered `path` evidence. The unpaged overview is unchanged.
 - Sources default to loot. Use `method:"overview"` without paging for one example per method, or `view:"detail"` for seller locations and extended costs. Unknown means the catalog lacks evidence.
 
 ### Cache verification
 
-To check the managed download for [this build](#run-from-a-checkout), close connected clients and run the following from the repository root. The npm v0.2.0 CLI has no `repair` command.
-
-```sh
-node dist/index.mjs repair
-```
+To check the managed download for [this build](#run-from-a-checkout), close connected clients and run `node dist/index.mjs repair` from the repository root. The npm v0.2.0 CLI has no `repair` command.
 
 This verifies the managed cache against the build's checksum and downloads a replacement if needed. For `dist/catalog.sqlite`, rerun `node scripts/restore-catalog.mjs`. Repair leaves local databases selected with `--db` or `WOTLK_DATA_DB` untouched.
 
@@ -192,11 +190,7 @@ To include the Lua import test locally, download `api-functions.json`, `events.j
 
 ### Run from a checkout
 
-To run from source, build as above, then restore the archive parts from the checkout. This writes or replaces `dist/catalog.sqlite` and needs about 3 GB of free space for the restored file.
-
-```sh
-node scripts/restore-catalog.mjs
-```
+The build bundles all runtime dependencies. Run `node scripts/restore-catalog.mjs` to restore the archive parts from the checkout. This writes or replaces `dist/catalog.sqlite` and needs about 3 GB of free space.
 
 In your MCP client, use `node` as the command and pass the absolute path to `dist/index.mjs`, then `--db` and the absolute path to `dist/catalog.sqlite`.
 

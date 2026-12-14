@@ -1,3 +1,4 @@
+import { isObject } from './shared/values.ts'
 import { createHash } from 'node:crypto'
 
 import type { SQLOutputValue } from 'node:sqlite'
@@ -70,10 +71,6 @@ export function textColumn(row: Row, key: string): string {
     throw new Error(`Invalid catalog text column: ${key}`)
   }
   return value
-}
-
-export function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 export function parseObject(row: Row, key: string): Record<string, unknown> {

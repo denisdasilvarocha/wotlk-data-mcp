@@ -57,7 +57,23 @@ test('reports the batch index and supported views for each invalid request', () 
   expect(() => lookup({ op: 'record', ...item, view: 'list' }, 0)).toThrow(/\[0\] record: .*facts/)
   expect(() => lookup({ op: 'search', view: 'list' }, 1)).toThrow(/brief or detail/)
   expect(() => lookup({ op: 'lessons', id: '1', view: 'full' }, 2)).toThrow(/list or detail/)
-  expect(() => lookup({ op: 'sources', id: '1', view: 'list' }, 3)).toThrow(/brief or detail/)
+  expect(() => lookup({ op: 'sources', id: '1', view: 'list' }, 3)).toThrow(
+    /brief, compact or detail/
+  )
   expect(() => lookup({ op: 'materials', id: '1', view: 'list' }, 4)).toThrow(/shopping/)
   expect(() => lookup({ op: 'coverage', view: 'full' }, 5)).toThrow(/coverage=full/)
+})
+
+test('leaves the catalog usable after a failed lookup and preserves caller transactions', () => {
+  using db = new DatabaseSync(':memory:')
+  const writer = createWriter(db)
+  const lookup = createLookup(db)
+  expect(() => lookup({ op: 'search', cursor: '!' }, 0)).toThrow(/Invalid cursor/)
+  db.exec('BEGIN')
+  writer.record({ ...item, name: 'Compass', source: 'fixture', locator: '1' })
+  expect(lookup({ op: 'record', ...item }, 0)).toMatchObject({ record: { name: 'Compass' } })
+  db.exec('ROLLBACK')
+  expect(lookup({ op: 'search', types: ['item'], query: 'Compass' }, 0)).toMatchObject({
+    records: []
+  })
 })

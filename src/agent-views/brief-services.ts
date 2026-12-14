@@ -1,7 +1,8 @@
 import { craftingMaterials } from '../crafting.ts'
-import { relationships } from '../query.ts'
 import { itemSources, trainerSpells } from '../services.ts'
 import { briefCoverage } from './brief-coverage.ts'
+import { compactRows } from './compact.ts'
+import { readLinks } from './lists.ts'
 import { readSources } from './source-overview.ts'
 
 import type { RelationshipArgs } from '../query.ts'
@@ -9,29 +10,7 @@ import type { ItemSourcesResult } from '../services.ts'
 import type { DatabaseSync } from 'node:sqlite'
 
 export function briefLinks(db: DatabaseSync, args: Omit<RelationshipArgs, 'view'>): object {
-  const { coverage, links, ...page } = relationships(db, args)
-  return {
-    ...page,
-    coverage: briefCoverage(coverage, args.coverage),
-    links: links.map((link) => {
-      const { record, detail, source, locator, direction, relation } = link
-      const rank = record?.summary?.NameSubtext_lang
-      return {
-        direction,
-        relation,
-        type: direction === 'outgoing' ? link.toType : link.fromType,
-        id: direction === 'outgoing' ? link.toId : link.fromId,
-        name: record?.name,
-        available: record === null ? false : undefined,
-        uncertainty: record?.summary?.uncertainty,
-        availability: record?.summary?.availability,
-        rank: typeof rank === 'string' && rank.length ? rank : detail?.rank,
-        count: detail?.count ?? detail?.quantity,
-        source,
-        locator: locator ?? detail?.locator
-      }
-    })
-  }
+  return readLinks(db, { ...args, view: 'brief' })
 }
 
 export function briefLessons(db: DatabaseSync, args: Parameters<typeof trainerSpells>[1]): object {
@@ -80,16 +59,22 @@ export function briefMaterials(
   }
 }
 
-function briefSource(row: ItemSourcesResult['sources'][number]): object {
+function briefSource(
+  row: ItemSourcesResult['sources'][number],
+  compact: boolean
+): Record<string, unknown> {
   const { owner, kind, ownerEvidence } = row
   const origin = {
     kind,
-    owner: { type: owner.type, id: owner.id, name: owner.name ?? undefined },
+    ...(compact
+      ? { ownerType: owner.type, ownerId: owner.id, ownerName: owner.name ?? undefined }
+      : { owner: { type: owner.type, id: owner.id, name: owner.name ?? undefined } }),
     source: ownerEvidence.source,
     locator: ownerEvidence.locator ?? undefined
   }
   if (row.method === 'loot') {
-    const { objectSpawns } = row
+    const { objectSpawns, path } = row
+    const [step] = path
     return {
       ...origin,
       baseNpc: row.baseNpc && { id: row.baseNpc.id, name: row.baseNpc.name ?? undefined },
@@ -111,11 +96,19 @@ function briefSource(row: ItemSourcesResult['sources'][number]): object {
           }))
         }))
       },
-      path: row.path.map(({ source, locator, questRequired }) => ({
-        source,
-        locator,
-        questRequired: questRequired ? true : undefined
-      }))
+      ...(compact && path.length === 1
+        ? {
+            pathSource: step.source,
+            pathLocator: step.locator,
+            questRequired: step.questRequired ? true : undefined
+          }
+        : {
+            path: path.map(({ source, locator, questRequired }) => ({
+              source,
+              locator,
+              questRequired: questRequired ? true : undefined
+            }))
+          })
     }
   }
   const { price } = row
@@ -131,7 +124,11 @@ function briefSource(row: ItemSourcesResult['sources'][number]): object {
   }
 }
 
-export function briefSources(db: DatabaseSync, args: Parameters<typeof readSources>[1]): object {
+export function briefSources(
+  db: DatabaseSync,
+  args: Parameters<typeof readSources>[1],
+  view: 'brief' | 'compact' = 'brief'
+): object {
   const { method, ...rest } = args
   if (method === 'overview') {
     return readSources(db, args)
@@ -141,11 +138,12 @@ export function briefSources(db: DatabaseSync, args: Parameters<typeof readSourc
     method,
     includeLocations: false
   })
+  const rows = sources.map((row) => briefSource(row, view === 'compact'))
   return {
     item: { id: item.id, name: item.name ?? undefined },
     status,
     nextCursor,
     coverage: briefCoverage(coverage),
-    sources: sources.map(briefSource)
+    sources: view === 'compact' ? compactRows(rows) : rows
   }
 }

@@ -1,6 +1,12 @@
 import { verifyCatalog } from './storage.ts'
 import { DatabaseSync } from 'node:sqlite'
 
+const snapshots = new WeakSet<DatabaseSync>()
+
+export function isSnapshot(db: DatabaseSync): boolean {
+  return snapshots.has(db)
+}
+
 function openCatalog(path: string): DatabaseSync {
   const db = new DatabaseSync(path, { readOnly: true })
   try {
@@ -12,6 +18,7 @@ function openCatalog(path: string): DatabaseSync {
       { cause }
     )
   }
+  snapshots.add(db)
   process.once('exit', () => db.close())
   return db
 }

@@ -1,9 +1,9 @@
+import { characterExtraTables, characterProgressionTables } from './world-tables/characters.ts'
 import { conditions } from './world-tables/conditions.ts'
 import {
   creatureAddonTables,
   creatureBehaviorTables,
-  creatureTemplate,
-  vehicleTables
+  creatureTemplate
 } from './world-tables/creatures.ts'
 import { worldEventTables } from './world-tables/events.ts'
 import {
@@ -14,22 +14,18 @@ import {
 import { itemTemplate, professionAndItemTables } from './world-tables/items.ts'
 import {
   gameWeather,
-  mapTables,
   placementTables,
   spawnPoolTables,
   waypointData
 } from './world-tables/locations.ts'
 import { lootTables } from './world-tables/loot.ts'
-import {
-  achievementTables,
-  characterExtraTables,
-  characterProgressionTables,
-  reputationTables
-} from './world-tables/progression.ts'
+import { mapTables } from './world-tables/maps.ts'
+import { achievementTables, reputationTables } from './world-tables/progression.ts'
 import { questDetailTables, questSourceTables, questTemplate } from './world-tables/quests.ts'
 import { npcServiceTables } from './world-tables/services.ts'
 import { lootId, present } from './world-tables/shared.ts'
 import { spellDefinitionTables, spellRuleTables } from './world-tables/spells.ts'
+import { vehicleTables } from './world-tables/vehicles.ts'
 
 import type { CatalogWriter } from './catalog-types.ts'
 import type { RowEvidence, TableDefinition, WorldRow } from './world-tables/shared.ts'
@@ -39,26 +35,33 @@ export type { WorldRow } from './world-tables/shared.ts'
 function nameFrom(row: WorldRow, names: string[]): string | undefined {
   for (const column of names) {
     const value = row[column]
-    if (typeof value === 'string' && value.trim()) {
-      return value.trim().slice(0, 240)
+    const name = typeof value === 'string' && value.trim()
+    if (name) {
+      return name.slice(0, 240)
     }
   }
   return undefined
 }
 
-function keyFrom(row: WorldRow, table: string, key: string[]): string {
-  return key
-    .map((column) => {
-      const value = row[column]
-      if (value === undefined || value === null) {
-        throw new Error(`World table ${table} has no value in key column ${column}`)
-      }
-      return value
-    })
-    .join(':')
+function rowIdentity(
+  row: WorldRow,
+  table: string,
+  columns: string[]
+): { key: string; locator: string } {
+  let key = ''
+  let locator = `${table}[`
+  for (let i = 0; i < columns.length; i++) {
+    const column = columns[i]
+    const value = row[column]?.toString()
+    if (value === undefined) {
+      throw new Error(`World table ${table} has no value in key column ${column}`)
+    }
+    key += `${i ? ':' : ''}${value}`
+    locator += `${i ? ',' : ''}${column}=${value}`
+  }
+  return { key, locator: `${locator}]` }
 }
 
-// Preserve the public table enumeration order when composing the domain groups.
 const tableDefinitions: Readonly<Record<string, TableDefinition>> = {
   item_template: itemTemplate,
   creature_template: creatureTemplate,
@@ -101,13 +104,25 @@ export function createWorldRowWriter(
     if (!Object.hasOwn(tableDefinitions, table)) {
       return
     }
-    const definition = tableDefinitions[table]
-    const key = keyFrom(row, table, definition.key)
-    const keyFields = definition.key.map((field) => `${field}=${row[field]}`)
-    const locator = `${table}[${keyFields.join(',')}]`
+    const { entity: type, key: columns, names, summary, refs, write } = tableDefinitions[table]
+    const { key, locator } = rowIdentity(row, table, columns)
     const source = `tdb:${table}`
-    const { entity: type } = definition
     const id = type === 'loot-entry' ? lootId(table, key) : key
+    if (type) {
+      writer.record({
+        type,
+        id,
+        name: (names && nameFrom(row, names)) ?? `${type} ${id}`,
+        source,
+        locator,
+        summary: summary?.(row),
+        detail: row
+      })
+    }
+    if (!refs && !write) {
+      return
+    }
+
     const evidence: RowEvidence = {
       table,
       row,
@@ -136,20 +151,11 @@ export function createWorldRowWriter(
       }
     }
 
-    if (type) {
-      writer.record({
-        type,
-        id,
-        name: nameFrom(row, definition.names ?? []) ?? `${type} ${id}`,
-        source,
-        locator,
-        summary: definition.summary?.(row),
-        detail: row
-      })
-      for (const [field, target, relation] of definition.refs ?? []) {
+    if (type && refs) {
+      for (const [field, target, relation] of refs) {
         evidence.link(type, id, relation, target, row[field])
       }
     }
-    definition.write?.(evidence)
+    write?.(evidence)
   }
 }

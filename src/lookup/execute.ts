@@ -56,21 +56,21 @@ const handlers: Record<Request['op'], Handler> = {
     if (view === 'brief') {
       return briefLinks(db, { limit, ...parsed })
     }
-    if (view === 'detail' || view === 'list' || view === 'summary') {
+    if (view === 'compact' || view === 'detail' || view === 'list' || view === 'summary') {
       return readLinks(db, { ...(view === 'summary' ? {} : { limit }), ...parsed, view })
     }
-    throw new Error('Links views are brief, detail, list or summary')
+    throw new Error('Links views are brief, compact, detail, list or summary')
   },
   sources(db, args, view): object {
     const parsed = sourceArgs.parse(args)
     const page = parsed.method === 'overview' ? parsed : { limit, ...parsed }
-    if (view === 'brief') {
-      return briefSources(db, page)
+    if (view === 'brief' || view === 'compact') {
+      return briefSources(db, page, view)
     }
     if (view === 'detail') {
       return readSources(db, page)
     }
-    throw new Error('Sources views are brief or detail')
+    throw new Error('Sources views are brief, compact or detail')
   },
   materials(db, args, view): object {
     const parsed = materialArgs.parse(args)

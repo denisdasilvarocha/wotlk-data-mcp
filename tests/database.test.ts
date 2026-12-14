@@ -1,19 +1,18 @@
 import { getDatabase } from '../src/database.ts'
+import { temporaryDirectory } from './fixtures/directory.ts'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import {
   existsSync,
-  mkdtempSync,
   readFileSync,
-  rmSync,
   statSync,
   truncateSync,
   utimesSync,
   writeFileSync
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { zstdCompressSync } from 'node:zlib'
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test'
 
@@ -31,14 +30,15 @@ const repository = 'denisdasilvarocha/wotlk-data-mcp'
 const releases = `https://api.github.com/repos/${repository}/releases`
 
 beforeEach(() => {
-  directory = mkdtempSync(join(tmpdir(), 'wotlk-database-test-'))
+  const temp = temporaryDirectory()
+  directory = temp.path
   vi.stubEnv('WOTLK_DATA_GITHUB_TOKEN', undefined)
+  return (): void => temp.remove()
 })
 
 afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
-  rmSync(directory, { recursive: true, force: true })
 })
 
 function compressed(body: Buffer): Response {
@@ -51,33 +51,10 @@ async function withDownloader(
     closed: Promise<number | null>
   ) => Promise<void>
 ): Promise<void> {
-  const source = new URL('../src/database.ts', import.meta.url)
-  const script = `
-    import { getDatabase } from ${JSON.stringify(source.href)}
-    const [directory, snapshot, asset] = process.argv.slice(1)
-    globalThis.fetch = async () => {
-      const body = new ReadableStream({
-        start(controller) {
-          controller.enqueue(Buffer.from(asset, 'base64'))
-          process.stdin.once('end', () => controller.close())
-          process.stdin.resume()
-        }
-      })
-      process.stdout.write('downloading\\n')
-      return new Response(body)
-    }
-    await getDatabase(directory, JSON.parse(snapshot))
-  `
+  const script = fileURLToPath(new URL('./fixtures/downloader.ts', import.meta.url))
   const child = spawn(
     process.execPath,
-    [
-      '--input-type=module',
-      '--eval',
-      script,
-      directory,
-      JSON.stringify(snapshot),
-      zstdCompressSync(catalog).toString('base64')
-    ],
+    [script, directory, JSON.stringify(snapshot), zstdCompressSync(catalog).toString('base64')],
     { stdio: ['pipe', 'pipe', 'inherit'] }
   )
   const closed = new Promise<number | null>((resolve, reject) => {
@@ -138,7 +115,6 @@ test('repairs same-size corruption after the modification time is restored', asy
   const time = new Date('2020-01-01T00:00:00.000Z')
   utimesSync(database, time, time)
 
-  // A metadata-only change must be reverified locally rather than triggering a download.
   await expect(getDatabase(directory, snapshot)).resolves.toBe(database)
   expect(fetch).toHaveBeenCalledTimes(1)
   const { ctimeNs } = statSync(database, { bigint: true })
@@ -173,7 +149,7 @@ test('cleans up an interrupted process download before retrying', async () => {
   const staging = join(directory, 'releases', snapshot.sha256, '.download')
   const partial = join(staging, 'database')
   await withDownloader(async (child, closed) => {
-    await vi.waitFor(() => expect(existsSync(partial)).toBe(true))
+    await vi.waitFor(() => expect(existsSync(partial)).toBe(true), { interval: 5 })
     child.kill('SIGKILL')
     await closed
 
@@ -185,6 +161,15 @@ test('cleans up an interrupted process download before retrying', async () => {
     expect(readFileSync(database)).toEqual(catalog)
     expect(existsSync(staging)).toBe(false)
   })
+})
+
+test('rejects invalid private asset IDs before attempting a download', async () => {
+  vi.stubEnv('WOTLK_DATA_GITHUB_TOKEN', 'test-token')
+  const release = Response.json({ assets: [{ name: 'database', id: 0 }] })
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(release)
+  vi.stubGlobal('fetch', fetch)
+  await expect(getDatabase(directory, snapshot)).rejects.toThrow(/id/)
+  expect(fetch).toHaveBeenCalledTimes(1)
 })
 
 test('downloads the named asset through the authenticated release API', async () => {
