@@ -18,7 +18,7 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7
         id: release
         with:
           config-file: release-please-config.json
@@ -32,7 +32,7 @@ jobs:
       database_digest: ${{ steps.manifest.outputs.digest }}
       compressed_digest: ${{ steps.manifest.outputs.compressed_digest }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: refs/tags/${{ needs.release-please.outputs.tag_name }}
           persist-credentials: false
@@ -43,7 +43,7 @@ jobs:
           digest=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' data/manifest.json)
           compressed=$(bash scripts/stream-catalog-parts.sh data | sha256sum)
           printf 'digest=%s\ncompressed_digest=sha256:%s\n' "$digest" "${compressed%% *}" >> "$GITHUB_OUTPUT"
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
         with:
           node-version: '24'
       - run: vp check
@@ -60,7 +60,7 @@ jobs:
           mv "$RUNNER_TEMP/$archive" "$RUNNER_TEMP/package.tgz"
       - name: Smoke test installed release tarball
         run: node tests/packed.mjs --fixture --archive "$RUNNER_TEMP/package.tgz"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: npm-tarball
           path: ${{ runner.temp }}/package.tgz
@@ -73,11 +73,11 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '26.14.0'
           package-manager-cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: npm-tarball
       - name: Require published database asset
