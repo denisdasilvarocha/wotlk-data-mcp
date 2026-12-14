@@ -1,6 +1,6 @@
 # Windows x86 catalog context
 
-This reference describes the provenance and address representation of the bundled domain code examples. Its platform-specific facts apply to that dataset, not to every client supported by the skill's lookup and verification workflow.
+This reference describes the provenance and address representation of the catalog's Windows x86 examples. Its platform-specific facts apply only to the client build listed below.
 
 | Property               | Catalog target                          |
 | ---------------------- | --------------------------------------- |
