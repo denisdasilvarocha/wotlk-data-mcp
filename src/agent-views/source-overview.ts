@@ -13,7 +13,7 @@ export function readSources(db: DatabaseSync, { method, ...args }: Request): obj
     throw new Error('Overview does not accept paging. Choose loot, vendor, craft or quest to page.')
   }
   const pages = acquisitionMethods.map((key) =>
-    itemSources(db, { id: args.id, method: key, limit: 1 })
+    itemSources(db, { id: args.id, method: key, limit: 1, includeLocations: false })
   )
   const [{ item }] = pages
   return {
