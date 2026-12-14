@@ -49,7 +49,7 @@ interface LookupArgs {
   coverage?: CoverageMode
 }
 
-export interface SearchFilters {
+interface SearchFilters {
   quality?: number
   armorSubclass?: number
   inventoryType?: number
@@ -106,7 +106,7 @@ interface QueryCoverage {
   suggestions?: QuerySuggestions
 }
 
-export type SearchSummary = Pick<CatalogRecord, 'type' | 'id' | 'name' | 'summary'>
+type SearchSummary = Pick<CatalogRecord, 'type' | 'id' | 'name' | 'summary'>
 
 type CraftingSpell = Pick<CatalogRecord, 'id'> &
   Partial<Pick<CatalogRecord, 'name' | 'source' | 'locator'>>
@@ -129,7 +129,7 @@ export interface DetailResult extends QueryCoverage {
   source?: Source
 }
 
-export interface Relationship extends CatalogLink {
+interface Relationship extends CatalogLink {
   locator?: string
   direction: Direction
   record: SearchSummary | null

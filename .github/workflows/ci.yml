@@ -12,15 +12,24 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: voidzero-dev/setup-vp@v1.22.0
+      - uses: voidzero-dev/setup-vp@3496cbd4e491436c9ab28d631857a07692cf5a74
         with:
           node-version: '24'
           cache: true
       - run: vp check
-      - run: vp test
+      - name: Test with pinned Lua fixtures
+        env:
+          WOTLK_LUA_TEST_DIR: ${{ runner.temp }}/lua
+        run: |
+          mkdir -p "$WOTLK_LUA_TEST_DIR"
+          revision=7d240972523b4a326409d26b86d30c9bd6cd0a7b
+          for file in api-functions.json events.json widgets.json; do
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/suprsokr/milkyway-codex-mcp/$revision/src/data/$file" -o "$WOTLK_LUA_TEST_DIR/$file"
+          done
+          vp test
       - run: vp run build
       - name: Smoke test installed package
         run: node tests/packed.mjs --fixture

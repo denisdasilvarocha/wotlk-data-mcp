@@ -1,4 +1,4 @@
-export function offsetWarning(note: unknown): string | undefined {
+function offsetWarning(note: unknown): string | undefined {
   return typeof note === 'string'
     ? /\*\*(?:uncertain|label unverified|not present[^*]*)\*\*.*|\bUNVERIFIED:.*/i.exec(note)?.[0]
     : undefined
