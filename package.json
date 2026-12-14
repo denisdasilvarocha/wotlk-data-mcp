@@ -42,6 +42,7 @@
     "access": "public"
   },
   "scripts": {
+    "benchmark": "node scripts/benchmark/run.mjs",
     "build": "vp pack",
     "check": "vp check",
     "dev": "vp pack --watch",

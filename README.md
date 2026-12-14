@@ -195,3 +195,5 @@ node scripts/restore-catalog.mjs
 ```
 
 In your MCP client, use `node` as the command and pass the absolute path to `dist/index.mjs`, then `--db` and the absolute path to `dist/catalog.sqlite`.
+
+Run `vp run benchmark` after restoring the catalog. See [measurements and query plans](docs/performance.md) for prerequisites, comparison commands and results.
