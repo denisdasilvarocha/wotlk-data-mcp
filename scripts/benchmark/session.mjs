@@ -1,5 +1,8 @@
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import assert from 'node:assert/strict'
+
+export const concurrency = 8
 
 export async function withSession(cli, db, run, peakFile) {
   const preload = peakFile ? ['--import', new URL('./peak-rss.mjs', import.meta.url).href] : []
@@ -30,4 +33,32 @@ export async function withSession(cli, db, run, peakFile) {
 
 export function sequential(items, run) {
   return items.reduce((done, item, i) => done.then(() => run(item, i)), Promise.resolve())
+}
+
+export function stats(times) {
+  times.sort((a, b) => a - b)
+  function percentile(q) {
+    return Number(times[Math.ceil(times.length * q) - 1].toFixed(3))
+  }
+  return { p50: percentile(0.5), p95: percentile(0.95) }
+}
+
+export async function call(client, input) {
+  const start = performance.now()
+  const result = await client.callTool(input)
+  const ms = performance.now() - start
+  if (result.isError) {
+    assert.fail(JSON.stringify(result.content))
+  }
+  return { ms, text: result.content[0].text }
+}
+
+export async function throughput(client, inputs) {
+  const started = performance.now()
+  const groups = []
+  for (let i = 0; i < inputs.length; i += concurrency) {
+    groups.push(inputs.slice(i, i + concurrency))
+  }
+  await sequential(groups, (group) => Promise.all(group.map((input) => call(client, input))))
+  return Math.round((inputs.length * 1000) / (performance.now() - started))
 }

@@ -1,6 +1,43 @@
 # Catalog benchmark
 
-## Compared with 821fc6f
+## Search, startup and compact pages compared with db118c2
+
+The CLI now checks exact names with one or two apostrophes using three or nine indexed keys. This covers straight and curly apostrophes in any combination. Broader apostrophe patterns use the name index to find a page before loading the records. The same snapshot and cursors work across both builds.
+
+| Metric                                          |           db118c2 |          Updated |
+| ----------------------------------------------- | ----------------: | ---------------: |
+| Exact `B'naar Console Transcription`, median ms |            26.895 |            0.484 |
+| Exact `A'dal's Gift`, median ms                 |            13.213 |            0.579 |
+| Sustained distinct item names and IDs, calls/s  |            11,332 |           16,384 |
+| Sustained repeated mix, calls/s                 |            29,646 |           29,905 |
+| Five cached items in one batch, p50 / p95 ms    |     0.059 / 0.071 |    0.060 / 0.071 |
+| Five cached items in separate calls, p50 ms     |             0.247 |            0.248 |
+| Startup through discovery, p50 / p95 ms         | 132.591 / 143.977 | 99.240 / 106.557 |
+| Server RSS at discovery / peak, MiB             |          92 / 134 |         80 / 126 |
+| First pass, p50 / p95 ms                        |     1.208 / 3.794 |    1.182 / 3.829 |
+| Repeated mix, p50 / p95 ms                      |     0.090 / 0.175 |    0.086 / 0.182 |
+
+Medians of seven alternating pairs on the shipped catalog with warm OS caches, Apple M5 Pro, macOS arm64, Node 26.15.0, SQLite 3.54.1 and MCP SDK 2.5.0 (2026-12-14). Timings include local MCP over stdio. The 50-round [standard benchmark](../scripts/benchmark/run.mjs) measures discovery in ten fresh processes, 160 first-pass requests after discovery, 800 repeated requests on the first process and its peak RSS. The first-pass mix excludes the expensive apostrophe cases.
+
+The [sustained benchmark](../scripts/benchmark/sustained.mjs) measures exact names in a separate process. After warm-up it sends 2,400 distinct requests, then 5,600 repeated requests, eight at a time. It compares five sequential calls with one batch across 100 pairs.
+
+The standard benchmark's shorter samples were slower on this branch (16,542 → 16,006 distinct calls/s and 27,423 → 25,267 repeated calls/s). Its 100 distinct requests miss the slow cases. Increasing `--rounds` changes the names tested. With 100 rounds, the 200 distinct requests include both A'dal names and throughput rose from 4,783 to 15,486 calls/s.
+
+Bundling and minifying the CLI eliminated five separately installed packages. A clean production install used about 1 MiB across 17 files, down from 24 MiB across 1,710 files. The npm tarball itself grew from about 86 to 258 kB. These sizes exclude the database.
+
+### Response tokens for the same rows
+
+| Page                       | Brief | Compact |
+| -------------------------- | ----: | ------: |
+| NPC 340 stock              |   743 |     427 |
+| Linen Cloth incoming links | 1,205 |     910 |
+| Linen Cloth loot           | 1,671 |     822 |
+| Item 728 vendor            |    98 |     107 |
+| Entire 16-case mix         | 6,060 |   4,609 |
+
+`--compact` selects `view:"compact"` for links and sources. It keeps the same 20-row limits, order, cursors and evidence. Table headers add overhead on single rows. The [packed CLI checks](../tests/agent-views.mjs) expand compact tables and compare them with brief responses. Default brief responses are unchanged. The updated tool description adds one token, bringing definitions and instructions to 744 tokens. Counts use `o200k_base` on response text once, excluding request arguments and client formatting.
+
+## Earlier comparison of db118c2 with 821fc6f
 
 First-pass p95 fell **60%** and throughput for distinct items rose **61%**. Startup took longer at the median, repeated throughput fell and peak server memory changed little.
 
@@ -104,6 +141,9 @@ vp run build
 node scripts/restore-catalog.mjs
 node scripts/benchmark/run.mjs --cli /path/to/old/dist/index.mjs
 vp run benchmark
+node scripts/benchmark/run.mjs --compact
+node scripts/benchmark/sustained.mjs --cli /path/to/old/dist/index.mjs
+node scripts/benchmark/sustained.mjs
 node scripts/benchmark/plans.mjs
 node scripts/benchmark/compare.mjs /path/to/old/dist/index.mjs
 WOTLK_DATA_DB=dist/catalog.sqlite node scripts/verify-catalog.mjs

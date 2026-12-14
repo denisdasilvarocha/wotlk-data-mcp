@@ -1,4 +1,4 @@
-import { sequential, withSession } from './session.mjs'
+import { call, concurrency, sequential, stats, throughput, withSession } from './session.mjs'
 import { cases, distinct, request, tasks } from './workload.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -11,37 +11,28 @@ const { values } = parseArgs({
   options: {
     cli: { type: 'string', default: 'dist/index.mjs' },
     db: { type: 'string', default: process.env.WOTLK_DATA_DB ?? 'dist/catalog.sqlite' },
+    compact: { type: 'boolean', default: false },
     rounds: { type: 'string', default: '50' }
   }
 })
 const rounds = Number(values.rounds)
 assert(Number.isSafeInteger(rounds) && rounds > 0)
-const concurrency = 8
 const texts = {}
 const report = { node: process.version, rounds, concurrency, latencyMs: {}, tasks: {} }
 
-function stats(times) {
-  times.sort((a, b) => a - b)
-  function percentile(q) {
-    return Number(times[Math.ceil(times.length * q) - 1].toFixed(3))
+function benchmarkRequest(modern, entry) {
+  const input = request(modern, entry)
+  if (values.compact && (entry[1] === 'links' || entry[1] === 'sources')) {
+    assert(modern, 'Compact pages require the batched lookup tool')
+    input.arguments.requests[0].view = 'compact'
   }
-  return { p50: percentile(0.5), p95: percentile(0.95) }
+  return input
 }
 
 function rss(pid) {
   return Math.round(
     Number(execFileSync('ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf8' })) / 1024
   )
-}
-
-async function call(client, input) {
-  const start = performance.now()
-  const result = await client.callTool(input)
-  const ms = performance.now() - start
-  if (result.isError) {
-    assert.fail(JSON.stringify(result.content))
-  }
-  return { ms, text: result.content[0].text }
 }
 
 async function timedRound(client, inputs, times) {
@@ -54,16 +45,6 @@ async function timedRound(client, inputs, times) {
 
 function metrics(times) {
   return Object.fromEntries(cases.map(([label], i) => [label, stats(times[i])]))
-}
-
-async function throughput(client, inputs) {
-  const started = performance.now()
-  const groups = []
-  for (let i = 0; i < inputs.length; i += concurrency) {
-    groups.push(inputs.slice(i, i + concurrency))
-  }
-  await sequential(groups, (group) => Promise.all(group.map((input) => call(client, input))))
-  return Math.round((inputs.length * 1000) / (performance.now() - started))
 }
 
 async function profile({ client, pid, modern }, inputs) {
@@ -100,8 +81,11 @@ const first = cases.map(() => [])
 async function measure(session) {
   const initial = starts.length === 0
   starts.push(session.startup)
-  const inputs = cases.map((entry) => request(session.modern, entry))
+  const inputs = cases.map((entry) => benchmarkRequest(session.modern, entry))
   if (initial) {
+    if (values.compact) {
+      report.compact = true
+    }
     texts.definitions = JSON.stringify(session.tools)
     texts.instructions = session.client.getInstructions()
     report.startupRSSMiB = rss(session.pid)
