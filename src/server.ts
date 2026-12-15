@@ -1,6 +1,7 @@
 import packageInfo from '../package.json' with { type: 'json' }
 import { catalogProvider } from './catalog-provider.ts'
 import { execute } from './lookup/execute.ts'
+import { description, instructions } from './lookup/guide.ts'
 import { lookupSchema } from './lookup/schema.ts'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
@@ -63,18 +64,15 @@ function readOperation(db: DatabaseSync, request: Request): object {
 function createServer(getDb: () => Promise<DatabaseSync>): McpServer {
   const server = new McpServer(
     { name: packageInfo.name, version: packageInfo.version },
-    {
-      instructions:
-        'Wrath 3.3.5a build 12340. Check rank, faction and difficulty. Unknown means no evidence. Cite source and locator.'
-    }
+    { instructions }
   )
   let lookup: Lookup | undefined
 
   server.registerTool(
     'lookup',
     {
-      description:
-        'Batch in order. Prefer typed exact search. Record/links need type + id, sources (loot)/materials item id, lessons NPC id. Brief default. Use compact for links/sources tables, detail for evidence, record facts/full for gameplay/raw. Page 10 via nextCursor.',
+      title: 'WotLK 3.3.5a data lookup',
+      description,
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: lookupSchema
     },
