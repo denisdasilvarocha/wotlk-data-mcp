@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.0](https://github.com/denisdasilvarocha/wotlk-data-mcp/compare/v1.0.0...v1.1.0) (2026-12-15)
+
+### Features
+
+- **server:** guide agents with clearer lookup descriptions ([#12](https://github.com/denisdasilvarocha/wotlk-data-mcp/issues/12)) ([c82d289](https://github.com/denisdasilvarocha/wotlk-data-mcp/commit/c82d2899d76a78921f11a24d4b4ecd5c8e1a8e09))
+
 ## [1.0.0](https://github.com/denisdasilvarocha/wotlk-data-mcp/compare/v0.2.0...v1.0.0) (2026-12-14)
 
 ### ⚠ BREAKING CHANGES
