@@ -43,7 +43,7 @@ jobs:
           digest=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' data/manifest.json)
           compressed=$(bash scripts/stream-catalog-parts.sh data | sha256sum)
           printf 'digest=%s\ncompressed_digest=sha256:%s\n' "$digest" "${compressed%% *}" >> "$GITHUB_OUTPUT"
-      - uses: voidzero-dev/setup-vp@3496cbd4e491436c9ab28d631857a07692cf5a74
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28
         with:
           node-version: '24'
       - run: vp check
